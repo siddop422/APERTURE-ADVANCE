@@ -40,7 +40,8 @@ static u8 pixels[W*H];
 static Card deck[DECK_SIZE], hand[HAND_MAX], discardPile[DECK_SIZE], scoreCards[5];
 static int deckPos, handCount, discardCount, scoreCardCount, focusCard;
 static u8 jokerIds[JOKER_MAX], jokerCount;
-static int shopOffers[3], shopFocus;
+static int shopOffers[3];
+static u8 shopFocus, settingsReturnState;
 static u8 handLevel[HAND_TYPES];
 static u8 state, ante, blind, pauseFocus, settingsFocus, titleFocus;
 static u8 handsLeft, discardsLeft, soundOn=1, animationsOn=1, highContrast=0, sortOn=1;
@@ -175,7 +176,12 @@ static void number_text(int x,int y,u32 value,u8 col){
     b[n]=0;text(x,y,b,col);
 }
 static void bar(int x,int y,int w,int h,u32 value,u32 total){
-    int i,filled=total?(int)((value*(u32)w)/total):0;if(filled>w)filled=w;
+    int i,filled=0;
+    if(total){
+        if(value>=total)filled=w;
+        else {while(total>38000000UL){value>>=1;total>>=1;}filled=(int)((value*(u32)w)/total);}
+    }
+    if(filled>w)filled=w;
     rect(x,y,w,h,4);rect(x+1,y+1,w-2,h-2,1);
     for(i=1;i<filled;i++)rect(x+i,y+1,1,h-2,12);
     if(filled>0)rect(x,y,filled,h,10);
@@ -237,10 +243,11 @@ static void draw_mini_card(const Card*c,int x,int y){
     draw_suit(c->suit,x+2,y+8,ink,1);
 }
 static void draw_joker_sprite(int id,int x,int y,int size,u8 accent){
-    int r,k;u16 row;int step=size/12;if(step<1)step=1;
-    for(r=0;r<12;r++){
-        row=JOKER_SPRITES[id%12][r];
-        for(k=0;k<12;k++)if(row&(1u<<(11-k)))rect(x+k*step,y+r*step,step,step,((r+k)%5==0)?11:accent);
+    int r,k;u16 row;
+    if(size<1)return;
+    for(r=0;r<size;r++){
+        int sy=(r*12)/size;row=JOKER_SPRITES[id%12][sy];
+        for(k=0;k<size;k++)if(row&(1u<<(11-((k*12)/size))))put(x+k,y+r,((r+k)%5==0)?11:accent);
     }
 }
 static void draw_joker_badge(int id,int x,int y,int size,int active){
@@ -453,19 +460,20 @@ static void draw_score_screen(void){
     text(4,77,"HAND LEVEL UP   NEXT",7);
 }
 static void draw_offer(int i){
-    int id=shopOffers[i],x=4+i*39,selected=(i==shopFocus),price=JOKER_COST[id];
+    int id=shopOffers[i],x=4+i*39,selected=(i==shopFocus);
     rect(x,20,34,39,selected?10:5);rect(x+1,21,32,37,1);
+    if(id<0){center_text(38,"SOLD",9);return;}
     draw_joker_badge(id,x+10,24,14,selected);
     text(x+4,41,"JOKER",6);
     text(x+2,48,JOKER_NAMES[id],7);
-    text(x+4,54,"COST",6);number_text(x+21,54,(u32)price,11);
+    text(x+4,54,"COST",6);number_text(x+21,54,(u32)JOKER_COST[id],11);
 }
 static void draw_shop(void){
     int i;background();draw_header();
     center_text(13,"THE SHOP",11);
     text(4,16,"CHOOSE ONE - A TO BUY",7);
     for(i=0;i<3;i++)draw_offer(i);
-    if(shopFocus>=0&&shopFocus<3){
+    if(shopFocus<3&&shopOffers[shopFocus]>=0){
         int id=shopOffers[shopFocus];
         center_text(62,JOKER_NAMES[id],10);
         center_text(68,JOKER_DESC[id],23);
@@ -480,11 +488,13 @@ static void draw_title(void){
     draw_joker_badge(0,24,22,17,1);draw_joker_badge(6,79,22,17,1);
     center_text(18,"ODD HAND",7);
     center_text(38,"POKER ROGUELIKE",23);
-    if(titleFocus==0)rect(28,52,64,9,10);
-    else rect(28,62,64,8,10);
-    text(38,54,"NEW RUN",titleFocus==0?1:7);
-    text(39,64,"SETTINGS",titleFocus==1?1:7);
-    text(17,74,"A / START SELECT   UP DOWN",11);
+    if(titleFocus==0)rect(27,48,66,8,10);
+    else if(titleFocus==1)rect(27,57,66,8,10);
+    else rect(27,66,66,8,10);
+    text(38,49,"NEW RUN",titleFocus==0?1:7);
+    text(39,58,"SETTINGS",titleFocus==1?1:7);
+    text(38,67,"HOW TO PLAY",titleFocus==2?1:7);
+    text(17,75,"A / START SELECT   UP DOWN",11);
 }
 static void draw_help(void){
     background();center_text(8,"HOW TO PLAY",10);
@@ -540,7 +550,9 @@ static void tick_score(void){
     if(scoreShown>=lastScore||scoreTimer>=70)score_finished();
 }
 static void buy_joker(void){
-    int id=shopOffers[shopFocus],price=JOKER_COST[id];
+    int id=shopOffers[shopFocus],price;
+    if(id<0)return;
+    price=JOKER_COST[id];
     if(joker_owned(id)){statusLine[0]=0;tone(160,3);return;}
     if(money<(u32)price){tone(130,4);return;}
     if(jokerCount>=JOKER_MAX){tone(130,4);return;}
@@ -553,7 +565,7 @@ static void reroll_shop(void){
 }
 static void change_menu_focus(u8*focus,int max,int dir){int v=(int)*focus+dir;if(v<0)v=max-1;if(v>=max)v=0;*focus=(u8)v;}
 static void update_settings(u16 j){
-    if(j&(KB|KSTART)){state=ST_PAUSE;tone(500,3);return;}
+    if(j&(KB|KSTART)){state=settingsReturnState;tone(500,3);return;}
     if(j&KUP)change_menu_focus(&settingsFocus,4,-1);
     if(j&KDOWN)change_menu_focus(&settingsFocus,4,1);
     if(j&KA){
@@ -570,18 +582,19 @@ static void update_pause(u16 j){
     if(j&KDOWN)change_menu_focus(&pauseFocus,4,1);
     if(j&(KA|KSTART)){
         if(pauseFocus==0)state=ST_HAND;
-        else if(pauseFocus==1){settingsFocus=0;state=ST_SETTINGS;}
+        else if(pauseFocus==1){settingsFocus=0;settingsReturnState=ST_PAUSE;state=ST_SETTINGS;}
         else if(pauseFocus==2)start_run();
         else state=ST_TITLE;
         tone(650,3);
     }
 }
 static void update_title(u16 j){
-    if(j&KUP)change_menu_focus(&titleFocus,2,-1);
-    if(j&KDOWN)change_menu_focus(&titleFocus,2,1);
+    if(j&KUP)change_menu_focus(&titleFocus,3,-1);
+    if(j&KDOWN)change_menu_focus(&titleFocus,3,1);
     if(j&(KA|KSTART)){
         if(titleFocus==0)start_run();
-        else{settingsFocus=0;state=ST_SETTINGS;}
+        else if(titleFocus==1){settingsFocus=0;settingsReturnState=ST_TITLE;state=ST_SETTINGS;}
+        else state=ST_HELP;
         tone(720,4);
     }
 }
@@ -598,8 +611,8 @@ static void update_hand(u16 k,u16 j){
     (void)k;
 }
 static void update_shop(u16 j){
-    if(j&KLEFT)change_menu_focus((u8*)&shopFocus,3,-1);
-    if(j&KRIGHT)change_menu_focus((u8*)&shopFocus,3,1);
+    if(j&KLEFT)change_menu_focus(&shopFocus,3,-1);
+    if(j&KRIGHT)change_menu_focus(&shopFocus,3,1);
     if(j&KA)buy_joker();
     if(j&KL)reroll_shop();
     if(j&(KB|KSTART))advance_blind();
