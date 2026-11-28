@@ -289,7 +289,7 @@ static void clear_selection(void){int i;for(i=0;i<handCount;i++)hand[i].selected
 static int joker_count_id(int id){int i,n=0;for(i=0;i<jokerCount;i++)if(jokerIds[i]==id)n++;return n;}
 
 static void start_blind(void){
-    int extraHands=joker_count_id(5),extraDiscards=joker_count_id(10);
+    int i,extraHands=joker_count_id(5),extraDiscards=joker_count_id(10);
     make_deck();roundScore=0;handsLeft=(u8)(4+extraHands);discardsLeft=(u8)(3+extraDiscards);
     if(blind==2){
         bossType=(u8)((ante+1)%4);
