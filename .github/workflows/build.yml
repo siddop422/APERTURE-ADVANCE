@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: aperture-advance-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-rom:
     runs-on: ubuntu-22.04
@@ -34,8 +38,15 @@ jobs:
             build/aperture-advance.gba
             build/aperture-advance.map
 
-      - name: Publish mGBA-ready release
+      - name: Confirm this is the latest main commit
+        id: latest
         if: github.ref == 'refs/heads/main'
+        run: |
+          latest=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$latest" = "$GITHUB_SHA" ]; then echo "is_latest=true" >> "$GITHUB_OUTPUT"; else echo "is_latest=false" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Publish mGBA-ready release
+        if: github.ref == 'refs/heads/main' && steps.latest.outputs.is_latest == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v0.1.0
