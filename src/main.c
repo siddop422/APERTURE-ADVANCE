@@ -483,6 +483,9 @@ static void raster_tri(V3 wa,V3 wb,V3 wc,u8 color){
     float fgx,fgy,start;
     if(ca.z<0.18f||cb.z<0.18f||cc.z<0.18f)return;
     a=project(ca);b=project(cb);c=project(cc);
+    a.x=mx(-W*2.0f,mn(W*3.0f,a.x));a.y=mx(-H*2.0f,mn(H*3.0f,a.y));
+    b.x=mx(-W*2.0f,mn(W*3.0f,b.x));b.y=mx(-H*2.0f,mn(H*3.0f,b.y));
+    c.x=mx(-W*2.0f,mn(W*3.0f,c.x));c.y=mx(-H*2.0f,mn(H*3.0f,c.y));
     a.x*=16.0f;a.y*=16.0f;b.x*=16.0f;b.y*=16.0f;c.x*=16.0f;c.y*=16.0f;
     ax=(int)a.x;ay=(int)a.y;bx=(int)b.x;by=(int)b.y;cx=(int)c.x;cy=(int)c.y;
     a.z=mx(1.0f,mn(65535.0f,8192.0f/ca.z));
@@ -507,10 +510,10 @@ static void raster_tri(V3 wa,V3 wb,V3 wc,u8 color){
     fgx=-(((b.z-a.z)*(float)(cy-ay)-(c.z-a.z)*(float)(by-ay))*16.0f)/(float)area;
     fgy=-(((float)(bx-ax)*(c.z-a.z)-(float)(cx-ax)*(b.z-a.z))*16.0f)/(float)area;
     fgx*=256.0f;fgy*=256.0f;
-    if(fgx>1073741824.0f)fgx=1073741824.0f;
-    if(fgx< -1073741824.0f)fgx= -1073741824.0f;
-    if(fgy>1073741824.0f)fgy=1073741824.0f;
-    if(fgy< -1073741824.0f)fgy= -1073741824.0f;
+    if(fgx>2000000.0f)fgx=2000000.0f;
+    if(fgx< -2000000.0f)fgx= -2000000.0f;
+    if(fgy>2000000.0f)fgy=2000000.0f;
+    if(fgy< -2000000.0f)fgy= -2000000.0f;
     gx=(int)fgx;gy=(int)fgy;
     start=a.z*256.0f+(float)gx*(x0+0.5f-(float)ax/16.0f)
                        +(float)gy*(y0+0.5f-(float)ay/16.0f);
