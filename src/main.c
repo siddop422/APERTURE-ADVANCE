@@ -56,6 +56,8 @@ static u8 cubeHeld,doorOpen,stage,gameState,dialogPage;
 static u8 playerHP,flashTimer;
 static u16 oldKeys;
 static u32 tickCount;
+static u16 dialogTimer;
+static u16 titleTimer;
 static const char* statusLine="FIND THE CUBE";
 
 /* GCC may emit these helpers for small aggregate copies on bare metal. */
@@ -367,7 +369,7 @@ static void build_world(void){
     playerHP=3;flashTimer=0;statusLine="FIND THE CUBE";
     staticTriCount=triCount;
 }
-static void begin_stage(int n){stage=(u8)n;doorOpen=0;build_world();dialogPage=0;gameState=ST_DIALOG;tone(640,5);}
+static void begin_stage(int n){stage=(u8)n;doorOpen=0;build_world();dialogPage=0;dialogTimer=0;gameState=ST_DIALOG;tone(640,5);}
 static int blocked(float x,float z){
     int i;
     if(x<-5.58f||x>5.58f||z<-5.58f)return 1;
@@ -458,7 +460,7 @@ static void update_game(u16 k,u16 just){
         else statusLine="MOVE CLOSER TO THE CUBE";
     }
     update_cube();damage_tick();
-    if(doorOpen&&pz>5.48f&&af(px)<0.95f){gameState=ST_DIALOG;dialogPage=1;statusLine="CHAMBER COMPLETE";tone(1100,10);}
+    if(doorOpen&&pz>5.48f&&af(px)<0.95f){gameState=ST_DIALOG;dialogPage=1;dialogTimer=0;statusLine="CHAMBER COMPLETE";tone(1100,10);}
     if(flashTimer)flashTimer--;
 }
 
@@ -470,7 +472,6 @@ static V3 camera_point(V3 p){
 }
 typedef struct {float x,y,z;} SV;
 static SV project(V3 p){SV s;float f=64.0f;s.x=60.0f+p.x*f/p.z;s.y=39.0f-p.y*f/p.z;s.z=p.z;return s;}
-static float edge(float ax,float ay,float bx,float by,float x,float y){return (x-ax)*(by-ay)-(y-ay)*(bx-ax);}
 static int edge_fixed(int ax,int ay,int bx,int by,int x,int y){
     return (x-ax)*(by-ay)-(y-ay)*(bx-ax);
 }
@@ -569,10 +570,18 @@ static void draw_title(void){
     text(22,65,"START - BEGIN TESTING",23);text(30,73,"GBA ORIGINAL STORY",7);
 }
 static void draw_dialog(void){
-    draw_game();rect(0,48,120,32,15);rect(1,49,118,30,1);rect(2,50,116,7,5);
-    text(4,51,dialogueSpeaker[stage],7);
-    if(dialogPage==0)text(4,60,storyIntro[stage],23);else text(4,60,storyOutro[stage],23);
-    text(4,72,"SELECT / START",14);
+    fill(1);
+    rect(4,5,112,68,15);rect(6,7,108,64,5);
+    rect(10,12,100,25,1);
+    rect(17,17,5,14,8);rect(98,17,5,14,10);
+    text(27,12,stageNames[stage],7);
+    text(28,24,"AURA TESTING DIVISION",14);
+    rect(9,42,102,25,1);
+    text(12,45,dialogueSpeaker[stage],7);
+    if(dialogPage==0)text(12,53,storyIntro[stage],23);
+    else text(12,53,storyOutro[stage],23);
+    text(12,63,"A / B / START",14);
+    rect(5,76,110,2,dialogPage==0?8:10);
 }
 static void draw_pause(void){draw_game();rect(25,27,70,26,15);rect(27,29,66,22,1);text(45,34,"PAUSED",7);text(31,44,"START RESUME",23);}
 static void draw_win(void){
@@ -591,9 +600,10 @@ int main(void){
     stage=0;doorOpen=0;build_world();gameState=ST_TITLE;
     for(;;){
         k=keys_now();j=key_pressed(k);tickCount++;
-        if(gameState==ST_TITLE){if(j&(KSTART|KA|KB|KSEL))begin_stage(0);draw_title();}
+        if(gameState==ST_TITLE){if(j&(KSTART|KA|KB|KSEL)||++titleTimer>=180)begin_stage(0);draw_title();}
         else if(gameState==ST_DIALOG){
-            if(j&(KSEL|KSTART|KA|KB)){
+            if(dialogTimer<240)dialogTimer++;
+            if((j&(KSEL|KSTART|KA|KB))||dialogTimer>=240){
                 if(dialogPage==0){gameState=ST_GAME;statusLine="FIND THE CUBE";tone(780,4);}
                 else if(stage>=11){gameState=ST_WIN;tone(1200,12);}
                 else begin_stage(stage+1);
