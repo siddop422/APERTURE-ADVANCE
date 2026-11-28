@@ -45,17 +45,15 @@ static u8 shopFocus, settingsReturnState;
 static u8 handLevel[HAND_TYPES];
 static u8 state, ante, blind, pauseFocus, settingsFocus, titleFocus;
 static u8 handsLeft, discardsLeft, soundOn=1, animationsOn=1, highContrast=0, sortOn=1;
-static u8 bossType, assistFlash;
+static u8 bossType;
 static u16 oldKeys;
 static u32 ticks, rngState=0xBADC0FFEUL;
 static u32 roundScore, targetScore, lastScore, scoreShown, scoreChips;
 static u32 money=4, lastMult;
-static u16 scoreTimer, dealTicks;
+static u16 scoreTimer;
 static int lastHandType=HIGH_CARD;
-static int lastSelectedCount;
 static int runBestScore;
 static char statusLine[32]="SELECT CARDS";
-static u8 scoreSparkle=0;
 
 static const u8 FONT[48][5]={
 {7,5,5,5,7},{2,6,2,2,7},{7,1,7,4,7},{7,1,7,1,7},{5,5,7,1,1},
@@ -108,12 +106,12 @@ static const char* JOKER_DESC[12]={
 "+10 CHIPS PER CARD","X1.5 MULT EACH HAND","+1 DISCARD EACH BLIND","+50 CHIPS AND +2 MULT"
 };
 static const u8 JOKER_COST[12]={5,5,6,6,6,8,5,7,6,8,6,9};
-static const char* BLIND_NAMES[3]={"SMALL BLIND","BIG BLIND","BOSS BLIND"};
 static const u32 TARGETS[3][3]={{300,450,650},{650,950,1400},{1400,2000,2800}};
 
-static void memzero(void* p,u32 n){u8* b=(u8*)p;u32 i;for(i=0;i<n;i++)b[i]=0;}
+void *memset(void *dest,int value,unsigned int n){volatile u8* b=(volatile u8*)dest;unsigned int i;for(i=0;i<n;i++)b[i]=(u8)value;return dest;}
+void *memcpy(void *dest,const void *src,unsigned int n){volatile u8* d=(volatile u8*)dest;const volatile u8* s=(const volatile u8*)src;unsigned int i;for(i=0;i<n;i++)d[i]=s[i];return dest;}
+static void memzero(void* p,u32 n){volatile u8* b=(volatile u8*)p;u32 i;for(i=0;i<n;i++)b[i]=0;}
 static u32 min32(u32 a,u32 b){return a<b?a:b;}
-static u32 max32(u32 a,u32 b){return a>b?a:b;}
 static u32 rnd(void){rngState=rngState*1664525UL+1013904223UL;return rngState;}
 static int rand_range(int n){return n>0?(int)(rnd()%(u32)n):0;}
 
@@ -133,7 +131,8 @@ static void sound_init(void){REG_SOUNDCNT_X=0x0080;REG_SOUNDCNT_L=0x1177;}
 static void tone(int hz,int frames){
     u16 p;volatile int i;
     if(!soundOn)return;
-    if(hz<80)hz=80;if(hz>1800)hz=1800;
+    if(hz<80)hz=80;
+    if(hz>1800)hz=1800;
     p=(u16)(2048-(131072/hz));
     REG_SOUND1CNT_L=0x00F0;REG_SOUND1CNT_H=0xF080;REG_SOUND1CNT_X=(u16)(0x8000|p);
     for(i=0;i<frames*220;i++){}
@@ -155,7 +154,8 @@ static const u8* glyph(char c){
     else if(c=='!')n=38;else if(c=='/')n=39;else if(c=='?')n=40;
     else if(c=='=')n=41;else if(c=='#')n=42;else if(c=='_')n=43;
     else if(c=='$')n=44;else if(c=='+')n=45;else if(c=='*')n=47;
-    if(n<0)return blank;return FONT[n];
+    if(n<0)return blank;
+    return FONT[n];
 }
 static int slen(const char*s){int n=0;while(s[n])n++;return n;}
 static void text(int x,int y,const char*s,u8 col){
@@ -207,7 +207,11 @@ static void draw_suit(int suit,int x,int y,u8 c,int scale){
     for(r=0;r<5;r++)for(k=0;k<5;k++)if(bits[suit&3][r]&(1<<(4-k)))rect(x+k*scale,y+r*scale,scale,scale,c);
 }
 static char rank_char(int rank){
-    if(rank==14)return 'A';if(rank==13)return 'K';if(rank==12)return 'Q';if(rank==11)return 'J';if(rank==10)return 'T';
+    if(rank==14)return 'A';
+    if(rank==13)return 'K';
+    if(rank==12)return 'Q';
+    if(rank==11)return 'J';
+    if(rank==10)return 'T';
     return (char)('0'+rank);
 }
 static void draw_face_art(int x,int y,int rank,u8 ink,u8 accent){
@@ -285,7 +289,7 @@ static void clear_selection(void){int i;for(i=0;i<handCount;i++)hand[i].selected
 static int joker_count_id(int id){int i,n=0;for(i=0;i<jokerCount;i++)if(jokerIds[i]==id)n++;return n;}
 
 static void start_blind(void){
-    int i,extraHands= joker_count_id(5),extraDiscards=joker_count_id(10);
+    int extraHands=joker_count_id(5),extraDiscards=joker_count_id(10);
     make_deck();roundScore=0;handsLeft=(u8)(4+extraHands);discardsLeft=(u8)(3+extraDiscards);
     if(blind==2){
         bossType=(u8)((ante+1)%4);
@@ -295,7 +299,7 @@ static void start_blind(void){
     targetScore=TARGETS[ante-1][blind];
     if(blind==2&&bossType==3)targetScore=(targetScore*5UL)/4UL;
     if(blind==1)targetScore=(targetScore*1UL);
-    fill_hand();dealTicks=0;scoreTimer=0;state=ST_HAND;
+    fill_hand();scoreTimer=0;state=ST_HAND;
     statusLine[0]=0;
     tone(520+blind*140,4);
 }
@@ -370,7 +374,8 @@ static int evaluate_hand(int *chosen,int *countOut,u32 *chipsOut,u32 *multOut){
         }
     }
     if(type<HAND_TYPES&&handLevel[type]<9)handLevel[type]++;
-    if(mult>9999)mult=9999;if(chips>999999)chips=999999;
+    if(mult>9999)mult=9999;
+    if(chips>999999)chips=999999;
     *countOut=n;*chipsOut=chips;*multOut=mult;return type;
 }
 static void play_hand(void){
@@ -378,20 +383,20 @@ static void play_hand(void){
     if(!handCount||handsLeft==0)return;
     lastHandType=evaluate_hand(chosen,&n,&chips,&mult);
     scoreCardCount=n;for(i=0;i<n;i++){scoreCards[i]=hand[chosen[i]];scoreCards[i].selected=0;}
-    lastSelectedCount=n;scoreChips=chips;lastMult=mult;score=chips*mult;
+    scoreChips=chips;lastMult=mult;score=chips*mult;
     if(score>99999999UL)score=99999999UL;
     lastScore=score;scoreShown=0;scoreTimer=0;roundScore+=score;
     if(roundScore>99999999UL)roundScore=99999999UL;
-    if(roundScore>runBestScore)runBestScore=(int)min32(roundScore,2147483647UL);
+    if(roundScore>(u32)runBestScore)runBestScore=(int)min32(roundScore,2147483647UL);
     handsLeft--;
     if(blind==2&&bossType==2&&money>0)money--;
     remove_selected();
     state=ST_SCORE;
-    scoreSparkle=0;tone(700+(int)(mult*28),5);
+    tone(700+(int)(mult*28),5);
 }
 static void discard_hand(void){
     int n=selected_count();if(n==0||discardsLeft==0)return;
-    remove_selected();discardsLeft--;dealTicks=0;statusLine[0]=0;tone(260,3);
+    remove_selected();discardsLeft--;statusLine[0]=0;tone(260,3);
 }
 static void toggle_card(void){
     int n;if(handCount==0)return;
@@ -538,7 +543,7 @@ static void draw_end(int won){
 static void score_finished(void){
     if(roundScore>=targetScore){finish_blind();return;}
     if(handsLeft==0){state=ST_LOSE;return;}
-    state=ST_HAND;dealTicks=0;
+    state=ST_HAND;
 }
 static void tick_score(void){
     u32 gap;if(scoreShown<lastScore){
