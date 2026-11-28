@@ -140,7 +140,7 @@ static void sound_tone(int hz, int frames) {
     if (hz > 1800) hz = 1800;
     period = (u16)(2048 - (131072 / hz));
     REG_SOUND1CNT_L = 0x00F0;
-    REG_SOUND1CNT_H = 0x0080;
+    REG_SOUND1CNT_H = 0xF080;
     REG_SOUND1CNT_X = (u16)(0x8000 | period);
     for (i = 0; i < frames * 350; ++i) { }
     REG_SOUND1CNT_X = 0;
