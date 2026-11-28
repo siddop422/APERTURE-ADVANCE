@@ -98,9 +98,9 @@ static const u8 BASE_CHIPS[HAND_TYPES]={5,10,20,30,30,35,40,60,100,100};
 static const u8 BASE_MULT[HAND_TYPES]={1,2,2,3,4,4,4,7,8,10};
 
 static const char* JOKER_NAMES[12]={
-"RED SEAL","LUCKY STAR","PAIR ENGINE","STRAIGHT EDGE",
-"HEART BEAT","EXTRA POCKET","CASHBACK","HEART KING",
-"HEAVY DECK","MIRROR MASK","WILD CHIP","CROWN JEWEL"
+"RED SEAL","LUCK STAR","PAIR ENG","STRAIGHT",
+"HEARTBEAT","EXTRA HAND","CASHBACK","HEART KING",
+"HEAVY DECK","MIRROR","WILD CHIP","CROWN"
 };
 static const char* JOKER_DESC[12]={
 "+4 MULT EVERY HAND","+30 CHIPS EVERY HAND","+8 MULT ON PAIRS","+4 MULT ON STRAIGHTS",
@@ -432,14 +432,14 @@ static void draw_hand_screen(void){
     sel=selected_count();text(93,27,"SEL",6);number_text(108,27,(u32)sel,10);
     for(i=0;i<handCount;i++)draw_card(&hand[i],7+i*13,38,hand[i].selected,i==focusCard);
     if(handCount==0)center_text(47,"NO CARDS LEFT",9);
-    text(4,65,"JOKERS",11);draw_joker_row(68);
-    rect(0,76,120,4,15);
-    text(2,77,"A PICK   B PLAY   L DISCARD   START PAUSE",7);
+    draw_joker_row(63);
+    rect(0,75,120,5,15);
+    text(2,75,"A PICK B PLAY L DISCARD START",7);
     if(blind==2){
         text(91,34,bossType==0?"-1 HAND":(bossType==1?"-1 DISCARD":(bossType==2?"TAX":"+25% GOAL")),9);
     }
     for(i=0;i<3;i++)if(animationsOn&&((ticks+i*7)%23)==0)sparkle(9+i*43,17,10);
-    if(statusLine[0])text(4,59,statusLine,10);
+    if(statusLine[0])text(4,32,statusLine,10);
     (void)nbuf;
 }
 static void draw_score_screen(void){
@@ -452,7 +452,7 @@ static void draw_score_screen(void){
     center_text(35,"SCORE",23);
     number_text(31,43,scoreShown,10);
     bar(8,54,104,4,scoreShown,lastScore?lastScore:1);
-    for(i=0;i<scoreCardCount;i++){x=20+i*17;draw_mini_card(&scoreCards[i],x,61);}
+    for(i=0;i<scoreCardCount;i++){x=20+i*17;draw_mini_card(&scoreCards[i],x,58);}
     if(animationsOn){
         sparkle(12+(ticks*3)%95,41,11);
         sparkle(106-(ticks*2)%90,49,10);
@@ -462,7 +462,7 @@ static void draw_score_screen(void){
 static void draw_offer(int i){
     int id=shopOffers[i],x=4+i*39,selected=(i==shopFocus);
     rect(x,20,34,39,selected?10:5);rect(x+1,21,32,37,1);
-    if(id<0){center_text(38,"SOLD",9);return;}
+    if(id<0){text(x+7,38,"SOLD",9);return;}
     draw_joker_badge(id,x+10,24,14,selected);
     text(x+4,41,"JOKER",6);
     text(x+2,48,JOKER_NAMES[id],7);
@@ -501,7 +501,7 @@ static void draw_help(void){
     text(7,20,"BUILD POKER HANDS TO SCORE",7);
     text(7,28,"A SELECT CARD   LEFT RIGHT MOVE",23);
     text(7,36,"B PLAY HAND   L DISCARD",23);
-    text(7,44,"R SORT HAND   START PAUSE",23);
+    text(7,44,"R SORT   SELECT CLEAR   START PAUSE",23);
     text(7,54,"BEAT SMALL BIG AND BOSS BLINDS",10);
     text(7,62,"BUY JOKERS IN THE SHOP",10);
     text(7,73,"B BACK",11);
