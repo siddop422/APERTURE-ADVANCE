@@ -1,7 +1,7 @@
 #include <stdint.h>
 typedef uint8_t u8; typedef uint16_t u16; typedef int16_t s16; typedef uint32_t u32;
-#define W 120
-#define H 80
+#define W 80
+#define H 60
 #define MAX_TRIS 1200
 #define MAX_BLOCKS 24
 #define PI2 6.2831853f
@@ -35,7 +35,7 @@ typedef uint8_t u8; typedef uint16_t u16; typedef int16_t s16; typedef uint32_t 
 #define ST_WIN 4
 
 typedef struct { float x,y,z; } V3;
-typedef struct { V3 a,b,c; u8 color; } Tri;
+typedef struct { V3 a,b,c; u8 color,cull; } Tri;
 typedef struct { float x,z,hx,hz; } Block;
 typedef struct { float x,y,z,nx,nz; u8 active; } Portal;
 typedef struct { float x,z; } Hazard;
@@ -54,7 +54,9 @@ static float px,pz,py,pitch,yaw,vx,vz,vy;
 static float cameraSY,cameraCY,cameraSP,cameraCP;
 static float cubeX,cubeZ,cubeVX,cubeVZ,plateX,plateZ;
 static u8 cubeHeld,doorOpen,stage,gameState,dialogPage;
-static u8 playerHP,flashTimer;
+static u8 playerHP,flashTimer,assistMode;
+static float sentinelX,sentinelZ;
+static const char* objectiveLine="A: BLUE PANEL";
 static u16 oldKeys;
 static u32 tickCount;
 static u16 dialogTimer;
@@ -162,9 +164,16 @@ static void palette_init(void){
     PAL[20]=0x7D00;PAL[21]=0x4010;PAL[22]=0x7C1F;PAL[23]=0x021F;
     PAL[24]=0x03E8;PAL[25]=0x5A80;PAL[26]=0x2D00;PAL[27]=0x421F;
 }
-static void put(int x,int y,u8 c){if((unsigned)x<W&&(unsigned)y<H)pixels[y*W+x]=c;}
+static void put_raw(int x,int y,u8 c){if((unsigned)x<W&&(unsigned)y<H)pixels[y*W+x]=c;}
+static void put(int x,int y,u8 c){put_raw(x*W/120,y*H/80,c);}
 static void fill(u8 c){int i;for(i=0;i<W*H;i++)pixels[i]=c;}
-static void rect(int x,int y,int w,int h,u8 c){int xx,yy;for(yy=y;yy<y+h;yy++)for(xx=x;xx<x+w;xx++)put(xx,yy,c);}
+static void rect(int x,int y,int w,int h,u8 c){
+    int xx,yy,x0=x*W/120,y0=y*H/80;
+    int x1=(x+w)*W/120,y1=(y+h)*H/80;
+    if(x1<=x0)x1=x0+1;
+    if(y1<=y0)y1=y0+1;
+    for(yy=y0;yy<y1;yy++)for(xx=x0;xx<x1;xx++)put_raw(xx,yy,c);
+}
 static const u8* glyph(char c){
     static const u8 blank[5]={0,0,0,0,0};int n;
     if(c>='a'&&c<='z')c=(char)(c-'a'+'A');
@@ -177,21 +186,32 @@ static const u8* glyph(char c){
     return FONT[n];
 }
 static void text(int x,int y,const char*s,u8 c){
-    int ox=x,r,k;while(*s){const u8*g;if(*s=='\n'){x=ox;y+=7;s++;continue;}
-        if(x>115){x=ox;y+=7;}g=glyph(*s++);for(r=0;r<5;r++)for(k=0;k<3;k++)if(g[r]&(1<<(2-k)))put(x+k,y+r,c);x+=4;}
+    int ox=x*W/120,r,k;
+    x=x*W/120;y=y*H/80;
+    while(*s){const u8*g;if(*s=='\n'){x=ox;y+=5;s++;continue;}
+        if(x>W-4){x=ox;y+=5;}
+        g=glyph(*s++);
+        for(r=0;r<5;r++)for(k=0;k<3;k++)if(g[r]&(1<<(2-k)))put_raw(x+k,y+r,c);
+        x+=4;
+    }
 }
 static u16 keys_now(void){return (u16)(~REG_KEYINPUT)&0x03FF;}
 static u16 key_pressed(u16 k){return (u16)(k&~oldKeys);}
 
-static void add_tri(V3 a,V3 b,V3 c,u8 color){
+static void add_tri_mode(V3 a,V3 b,V3 c,u8 color,u8 cull){
     if(triCount>=MAX_TRIS)return;
-    tris[triCount].a=a;tris[triCount].b=b;tris[triCount].c=c;tris[triCount].color=color;triCount++;
+    tris[triCount].a=a;tris[triCount].b=b;tris[triCount].c=c;
+    tris[triCount].color=color;tris[triCount].cull=cull;triCount++;
 }
+static void add_tri(V3 a,V3 b,V3 c,u8 color){add_tri_mode(a,b,c,color,0);}
 static void quad(V3 a,V3 b,V3 c,V3 d,u8 color){
     add_tri(a,b,c,color);add_tri(a,c,d,(u8)(color>3?color-1:color));
 }
+static void solid_quad(V3 a,V3 b,V3 c,V3 d,u8 color){
+    add_tri_mode(a,b,c,color,1);add_tri_mode(a,c,d,(u8)(color>3?color-1:color),1);
+}
 static void box_mesh(V3 center,V3 size,u8 color){
-    V3 p[8];int f[6][4]={{0,1,2,3},{5,4,7,6},{4,0,3,7},{1,5,6,2},{3,2,6,7},{4,5,1,0}};
+    V3 p[8];int f[6][4]={{0,3,2,1},{5,6,7,4},{4,7,3,0},{1,2,6,5},{3,7,6,2},{4,0,1,5}};
     int i;
     p[0]=v3(center.x-size.x/2,center.y-size.y/2,center.z-size.z/2);
     p[1]=v3(center.x+size.x/2,center.y-size.y/2,center.z-size.z/2);
@@ -201,7 +221,7 @@ static void box_mesh(V3 center,V3 size,u8 color){
     p[5]=v3(center.x+size.x/2,center.y-size.y/2,center.z+size.z/2);
     p[6]=v3(center.x+size.x/2,center.y+size.y/2,center.z+size.z/2);
     p[7]=v3(center.x-size.x/2,center.y+size.y/2,center.z+size.z/2);
-    for(i=0;i<6;i++)quad(p[f[i][0]],p[f[i][1]],p[f[i][2]],p[f[i][3]],(u8)(color+(i%3)));
+    for(i=0;i<6;i++)solid_quad(p[f[i][0]],p[f[i][1]],p[f[i][2]],p[f[i][3]],(u8)(color+(i%3)));
 }
 static void add_block(float x,float z,float sx,float sz,float height,u8 color){
     box_mesh(v3(x,height/2,z),v3(sx,height,sz),color);
@@ -256,7 +276,7 @@ static void add_hazard(float x,float z){
     box_mesh(v3(x,0.08f,z),v3(0.66f,0.025f,0.66f),10);
 }
 static void add_grid(void){
-    int i;for(i=-5;i<=5;i++){
+    int i;for(i=-4;i<=4;i+=2){
         quad(v3((float)i-0.012f,0.012f,-5.7f),v3((float)i+0.012f,0.012f,-5.7f),v3((float)i+0.012f,0.012f,5.7f),v3((float)i-0.012f,0.012f,5.7f),16);
         quad(v3(-5.7f,0.012f,(float)i-0.012f),v3(5.7f,0.012f,(float)i-0.012f),v3(5.7f,0.012f,(float)i+0.012f),v3(-5.7f,0.012f,(float)i+0.012f),16);
     }
@@ -269,7 +289,6 @@ static void add_local_box(float lx,float ly,float lz,float sx,float sy0,float sz
 static void add_cube_model(void){
     float bob=cubeHeld?0.04f*sn((float)tickCount*0.12f):0.0f;
     box_mesh(v3(cubeX,0.42f+bob,cubeZ),v3(0.64f,0.64f,0.64f),24);
-    box_mesh(v3(cubeX,0.42f+bob,cubeZ),v3(0.68f,0.08f,0.68f),25);
     octa(v3(cubeX,0.42f+bob,cubeZ),0.12f,7);
 }
 static void add_player_device(void){
@@ -292,7 +311,7 @@ static void build_world(void){
     add_grid();
     add_panel(-2.55f,5.72f,0,12);
     add_panel(5.72f,2.45f,1,12);
-    for(i=-4;i<=4;i+=2){
+    for(i=-4;i<=4;i+=4){
         box_mesh(v3((float)i,3.95f,-5.55f),v3(0.10f,0.18f,0.50f),14);
         box_mesh(v3((float)i,3.95f,0.0f),v3(0.08f,0.12f,0.80f),14);
         box_mesh(v3(-5.70f,2.15f,(float)i),v3(0.10f,3.6f,0.12f),14);
