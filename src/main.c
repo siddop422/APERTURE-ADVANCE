@@ -211,9 +211,6 @@ static void solid_quad(V3 a,V3 b,V3 c,V3 d,u8 color){
 static void quad(V3 a,V3 b,V3 c,V3 d,u8 color){
     add_tri(a,b,c,color);add_tri(a,c,d,(u8)(color>3?color-1:color));
 }
-static void solid_quad(V3 a,V3 b,V3 c,V3 d,u8 color){
-    add_tri_mode(a,b,c,color,1);add_tri_mode(a,c,d,(u8)(color>3?color-1:color),1);
-}
 static void box_mesh(V3 center,V3 size,u8 color){
     V3 p[8];int f[6][4]={{0,3,2,1},{5,6,7,4},{4,7,3,0},{1,2,6,5},{3,7,6,2},{4,0,1,5}};
     int i;
