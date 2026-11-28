@@ -601,16 +601,36 @@ static void add_dynamic_models(void){
     if(stage==11){octa(v3(0,2.65f,-2.6f),0.98f,(u8)((tickCount/8)%2?10:7));}
     add_player_device();
 }
+static void update_objective(void){
+    float dx,dz,side;
+    if(!portals[0].active){
+        dx=portals[0].x-px;dz=portals[0].z-pz;side=dx*cy()-dz*sy();
+        objectiveLine=side>0.35f?"A BLUE PANEL - TURN RIGHT":(side< -0.35f?"A BLUE PANEL - TURN LEFT":"A BLUE PANEL - LOOK UP");
+    }else if(!portals[1].active){
+        dx=portals[1].x-px;dz=portals[1].z-pz;side=dx*cy()-dz*sy();
+        objectiveLine=side>0.35f?"B AMBER PANEL - TURN RIGHT":(side< -0.35f?"B AMBER PANEL - TURN LEFT":"B AMBER PANEL - LOOK UP");
+    }else if(doorOpen)objectiveLine="EXIT THROUGH OPEN DOOR";
+    else if(cubeHeld)objectiveLine="CARRY CUBE TO GREEN PLATE";
+    else objectiveLine="SELECT NEAR CUBE - MOVE TO PLATE";
+}
 static void hud(void){
+    float bu=0,au=0;
+    int blueAim=!portals[0].active&&ray_panel(portals[0],&bu);
+    int amberAim=!portals[1].active&&ray_panel(portals[1],&au);
     rect(0,0,120,9,15);text(2,2,stageNames[stage],7);
     text(2,11,"ECHO",23);
-    rect(23,12,3,3,playerHP>=1?10:15);rect(28,12,3,3,playerHP>=2?10:15);rect(33,12,3,3,playerHP>=3?10:15);
-    rect(91,11,5,3,portals[0].active?8:6);rect(98,11,5,3,portals[1].active?10:6);
+    rect(23,12,3,3,playerHP>=1?10:15);
+    rect(28,12,3,3,playerHP>=2?10:15);
+    rect(33,12,3,3,playerHP>=3?10:15);
+    rect(91,11,5,3,portals[0].active?8:6);
+    rect(98,11,5,3,portals[1].active?10:6);
+    if(assistMode)text(78,2,"ASSIST",12);
+    text(2,61,objectiveLine,14);
     rect(0,71,120,9,15);text(2,73,statusLine,7);
-    put(58,39,7);put(60,39,7);put(59,38,7);put(59,40,7);
+    {u8 cross=blueAim?9:(amberAim?10:7);put(58,39,cross);put(60,39,cross);put(59,38,cross);put(59,40,cross);}
     if(flashTimer){rect(0,0,120,1,10);rect(0,79,120,1,10);}
 }
-static void draw_game(void){add_dynamic_models();render_triangles();hud();}
+static void draw_game(void){add_dynamic_models();render_triangles();update_objective();hud();}
 static void draw_title(void){
     int i;fill(1);for(i=0;i<80;i++)rect(0,i,120,1,(u8)(i%8<4?1:2));
     rect(10,10,100,52,15);rect(12,12,96,48,5);rect(17,17,86,37,1);
@@ -632,7 +652,14 @@ static void draw_dialog(void){
     text(12,63,"A / B / START",14);
     rect(5,76,110,2,dialogPage==0?8:10);
 }
-static void draw_pause(void){draw_game();rect(25,27,70,26,15);rect(27,29,66,22,1);text(45,34,"PAUSED",7);text(31,44,"START RESUME",23);}
+static void draw_pause(void){
+    fill(1);rect(12,10,96,60,15);rect(14,12,92,56,5);
+    text(36,19,"PAUSED",7);
+    text(20,32,"START RESUME",23);
+    text(20,42,"A RESTART CHAMBER",14);
+    text(20,52,assistMode?"B ASSIST: ON":"B ASSIST: OFF",assistMode?12:7);
+    text(20,62,"D-PAD MOVE  L/R STRAFE",7);
+}
 static void draw_win(void){
     fill(1);rect(8,12,104,56,15);rect(10,14,100,52,5);
     text(29,22,"TESTS COMPLETE",7);text(20,33,"AURA-9 CONTROL LOST",10);
@@ -662,8 +689,16 @@ int main(void){
                 else begin_stage(stage+1);
             }
             draw_dialog();
-        }else if(gameState==ST_GAME){update_game(k,j);draw_game();}
-        else if(gameState==ST_PAUSE){if(j&KSTART)gameState=ST_GAME;draw_pause();}
+        }else if(gameState==ST_GAME){
+            update_game(k,j);
+            if((tickCount&1u)==0)draw_game();
+        }
+        else if(gameState==ST_PAUSE){
+            if(j&KSTART)gameState=ST_GAME;
+            if(j&KA){build_world();gameState=ST_GAME;statusLine="CHAMBER RESTARTED";}
+            if(j&KB){assistMode^=1;statusLine=assistMode?"STORY ASSIST ON":"STORY ASSIST OFF";}
+            draw_pause();
+        }
         else{if(j&KSTART)begin_stage(0);draw_win();}
         present();oldKeys=k;
     }
