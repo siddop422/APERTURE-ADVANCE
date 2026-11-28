@@ -471,23 +471,66 @@ static V3 camera_point(V3 p){
 typedef struct {float x,y,z;} SV;
 static SV project(V3 p){SV s;float f=64.0f;s.x=60.0f+p.x*f/p.z;s.y=39.0f-p.y*f/p.z;s.z=p.z;return s;}
 static float edge(float ax,float ay,float bx,float by,float x,float y){return (x-ax)*(by-ay)-(y-ay)*(bx-ax);}
+static int edge_fixed(int ax,int ay,int bx,int by,int x,int y){
+    return (x-ax)*(by-ay)-(y-ay)*(bx-ax);
+}
 static void raster_tri(V3 wa,V3 wb,V3 wc,u8 color){
     V3 ca=camera_point(wa),cb=camera_point(wb),cc=camera_point(wc);
-    SV a,b,c;float area,invArea;int x0,x1,y0,y1,x,y;
+    SV a,b,c,t;
+    int ax,ay,bx,by,cx,cy,area,x0,x1,y0,y1,x,y;
+    int e0row,e1row,e2row,e0,e1,e2,gx,gy,izrow;
+    float fgx,fgy,start;
     if(ca.z<0.18f||cb.z<0.18f||cc.z<0.18f)return;
-    a=project(ca);b=project(cb);c=project(cc);area=edge(a.x,a.y,b.x,b.y,c.x,c.y);
-    if(af(area)<0.01f)return;
-    invArea=1.0f/area;
-    x0=(int)mx(0.0f,mn(a.x,mn(b.x,c.x)));x1=(int)mn(W-1,mx(a.x,mx(b.x,c.x)));
-    y0=(int)mx(0.0f,mn(a.y,mn(b.y,c.y)));y1=(int)mn(H-1,mx(a.y,mx(b.y,c.y)));
-    for(y=y0;y<=y1;y++)for(x=x0;x<=x1;x++){
-        float sx=x+0.5f,sy0=y+0.5f;
-        float w0=edge(b.x,b.y,c.x,c.y,sx,sy0)*invArea;
-        float w1=edge(c.x,c.y,a.x,a.y,sx,sy0)*invArea;
-        float w2=1.0f-w0-w1,iz,z;int idx=y*W+x;
-        if((area>0.0f&&(w0<0||w1<0||w2<0))||(area<0.0f&&(w0>0||w1>0||w2>0)))continue;
-        iz=w0/ca.z+w1/cb.z+w2/cc.z;if(iz<=0)continue;z=1.0f/iz;
-        if(z<depthBuffer[idx]){depthBuffer[idx]=z;pixels[idx]=color;}
+    a=project(ca);b=project(cb);c=project(cc);
+    a.x*=16.0f;a.y*=16.0f;b.x*=16.0f;b.y*=16.0f;c.x*=16.0f;c.y*=16.0f;
+    ax=(int)a.x;ay=(int)a.y;bx=(int)b.x;by=(int)b.y;cx=(int)c.x;cy=(int)c.y;
+    a.z=mx(1.0f,mn(65535.0f,8192.0f/ca.z));
+    b.z=mx(1.0f,mn(65535.0f,8192.0f/cb.z));
+    c.z=mx(1.0f,mn(65535.0f,8192.0f/cc.z));
+    area=edge_fixed(ax,ay,bx,by,cx,cy);
+    if(area<0){
+        t=b;b=c;c=t;
+        {int q=bx;bx=cx;cx=q;q=by;by=cy;cy=q;}
+        area=-area;
+    }
+    if(area<32)return;
+    x0=ax;if(bx<x0)x0=bx;if(cx<x0)x0=cx;
+    x1=ax;if(bx>x1)x1=bx;if(cx>x1)x1=cx;
+    y0=ay;if(by<y0)y0=by;if(cy<y0)y0=cy;
+    y1=ay;if(by>y1)y1=by;if(cy>y1)y1=cy;
+    x0>>=4;x1>>=4;y0>>=4;y1>>=4;
+    if(x0<0)x0=0;if(y0<0)y0=0;
+    if(x1>=W)x1=W-1;if(y1>=H)y1=H-1;
+    if(x0>x1||y0>y1)return;
+
+    fgx=-(((b.z-a.z)*(float)(cy-ay)-(c.z-a.z)*(float)(by-ay))*16.0f)/(float)area;
+    fgy=-(((float)(bx-ax)*(c.z-a.z)-(float)(cx-ax)*(b.z-a.z))*16.0f)/(float)area;
+    fgx*=256.0f;fgy*=256.0f;
+    if(fgx>1073741824.0f)fgx=1073741824.0f;
+    if(fgx< -1073741824.0f)fgx= -1073741824.0f;
+    if(fgy>1073741824.0f)fgy=1073741824.0f;
+    if(fgy< -1073741824.0f)fgy= -1073741824.0f;
+    gx=(int)fgx;gy=(int)fgy;
+    start=a.z*256.0f+(float)gx*(x0+0.5f-(float)ax/16.0f)
+                       +(float)gy*(y0+0.5f-(float)ay/16.0f);
+    izrow=(int)start;
+    e0row=edge_fixed(bx,by,cx,cy,x0*16+8,y0*16+8);
+    e1row=edge_fixed(cx,cy,ax,ay,x0*16+8,y0*16+8);
+    e2row=edge_fixed(ax,ay,bx,by,x0*16+8,y0*16+8);
+    for(y=y0;y<=y1;y++){
+        int idx=y*W+x0,iz=izrow;
+        e0=e0row;e1=e1row;e2=e2row;
+        for(x=x0;x<=x1;x++,idx++){
+            if(e0>=0&&e1>=0&&e2>=0&&iz>0){
+                int zi=iz>>8;
+                if(zi>65535)zi=65535;
+                if(zi>depthBuffer[idx]){depthBuffer[idx]=(u16)zi;pixels[idx]=color;}
+            }
+            e0+=16*(cy-by);e1+=16*(ay-cy);e2+=16*(by-ay);
+            iz+=gx;
+        }
+        e0row-=16*(cx-bx);e1row-=16*(ax-cx);e2row-=16*(bx-ax);
+        izrow+=gy;
     }
 }
 static void render_triangles(void){
