@@ -1,4 +1,4 @@
-name: Build GBA ROM
+name: Build Odd Hand GBA ROM
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: aperture-advance-build-${{ github.ref }}
+  group: odd-hand-build-\${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -24,16 +24,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi mgba-sdl xvfb xauth
 
-      - name: Build native GBA ROM
+      - name: Build native Odd Hand ROM
         run: |
           make clean all
-          file build/aperture-advance.gba
-          test -s build/aperture-advance.gba
+          file build/odd-hand.gba
+          test -s build/odd-hand.gba
 
       - name: Smoke-test ROM in mGBA
         run: |
           set +e
-          timeout 8s xvfb-run -a mgba -l 15 build/aperture-advance.gba > build/mgba-smoke.log 2>&1
+          timeout 8s xvfb-run -a mgba -l 15 build/odd-hand.gba > build/mgba-smoke.log 2>&1
           code=$?
           set -e
           if [ "$code" -ne 124 ]; then
@@ -46,10 +46,10 @@ jobs:
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: aperture-advance-gba
+          name: odd-hand-gba
           path: |
-            build/aperture-advance.gba
-            build/aperture-advance.map
+            build/odd-hand.gba
+            build/odd-hand.map
 
       - name: Confirm this is the latest main commit
         id: latest
@@ -58,19 +58,19 @@ jobs:
           latest=$(git ls-remote origin refs/heads/main | cut -f1)
           if [ "$latest" = "$GITHUB_SHA" ]; then echo "is_latest=true" >> "$GITHUB_OUTPUT"; else echo "is_latest=false" >> "$GITHUB_OUTPUT"; fi
 
-      - name: Publish mGBA-ready release
+      - name: Publish Odd Hand release
         if: github.ref == 'refs/heads/main' && steps.latest.outputs.is_latest == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.0
+          tag_name: v0.2.0
           target_commitish: main
-          name: Aperture Advance v0.1.0
+          name: Odd Hand v0.2.0
           body: |
-            First playable native GBA homebrew build.
+            First native GBA release of Odd Hand, an original poker roguelike.
 
-            Download **aperture-advance.gba** and open it in mGBA or another Game Boy Advance emulator.
+            Download odd-hand.gba and open it in mGBA or another Game Boy Advance emulator.
 
-            Controls: D-pad move/turn, L/R strafe, A blue portal, B amber portal, SELECT pick up/drop cube, START pause.
-          files: build/aperture-advance.gba
+            Controls: D-pad select cards, A select/deselect, B play, L discard, R sort, SELECT clear selection, START pause. In the shop, A buys, L rerolls, B/START continues.
+          files: build/odd-hand.gba
           fail_on_unmatched_files: true
           make_latest: true
