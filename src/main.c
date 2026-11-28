@@ -2,7 +2,7 @@
 typedef uint8_t u8; typedef uint16_t u16; typedef int16_t s16; typedef uint32_t u32;
 #define W 120
 #define H 80
-#define MAX_TRIS 900
+#define MAX_TRIS 1200
 #define MAX_BLOCKS 24
 #define PI2 6.2831853f
 #define PLAYER_R 0.23f
