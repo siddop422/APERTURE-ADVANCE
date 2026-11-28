@@ -410,7 +410,7 @@ static int ray_panel(Portal p,float* hitU){
     if(t<0.1f||t>14.0f)return 0;
     ix=px+fx*t;iz=pz+fz*t;iy=py+fy*t;tx=p.nz;tz=-p.nx;
     *hitU=(ix-p.x)*tx+(iz-p.z)*tz;
-    return af(*hitU)<0.86f&&iy>p.y-1.12f&&iy<p.y+1.12f;
+    return af(*hitU)<1.08f&&iy>p.y-1.22f&&iy<p.y+1.22f;
 }
 static void fire_portal(int which){
     float u=0;Portal target=portals[which];
@@ -442,6 +442,16 @@ static int portal_cross(float ox,float oz,float nx,float nz){
     }
     return 0;
 }
+static void rebuild_room_keep_state(void){
+    float sx=px,sz=pz,sy0=py,sa=yaw,sp=pitch,svx=vx,svz=vz,svy=vy;
+    float scx=cubeX,scz=cubeZ,scvx=cubeVX,scvz=cubeVZ;
+    u8 held=cubeHeld,hp=playerHP,fl=flashTimer;
+    Portal p0=portals[0],p1=portals[1];
+    build_world();
+    px=sx;pz=sz;py=sy0;yaw=sa;pitch=sp;vx=svx;vz=svz;vy=svy;
+    cubeX=scx;cubeZ=scz;cubeVX=scvx;cubeVZ=scvz;cubeHeld=held;
+    playerHP=hp;flashTimer=fl;portals[0]=p0;portals[1]=p1;
+}
 static void update_cube(void){
     if(cubeHeld){cubeX=px+sn(yaw)*0.72f;cubeZ=pz+cs(yaw)*0.72f;cubeVX=cubeVZ=0;}
     else{
@@ -452,29 +462,32 @@ static void update_cube(void){
     }
     if(!doorOpen&&af(cubeX-plateX)<0.56f&&af(cubeZ-plateZ)<0.56f){
         doorOpen=1;statusLine="PRESSURE PLATE ACTIVE - EXIT OPEN";tone(900,8);tone(1200,8);
-        build_world();cubeX=plateX;cubeZ=plateZ;
+        rebuild_room_keep_state();
     }
 }
 static void damage_tick(void){
     int i;
+    if(assistMode)return;
     for(i=0;i<hazardCount;i++)if(af(px-hazards[i].x)<0.48f&&af(pz-hazards[i].z)<0.48f){respawn();return;}
-    if(stage>=5&&stage!=7&&stage!=8&&(tickCount%95)==0){
-        float ex=stage==11?0.0f:2.9f,ez=stage==11?-2.6f:0.6f;
-        float dx=px-ex,dz=pz-ez;
-        if(dx*dx+dz*dz<18.0f){if(playerHP>0)playerHP--;flashTimer=14;tone(200,3);if(playerHP==0)respawn();}
+    if(stage>=5&&stage!=7&&stage!=8&&(tickCount%110)==0){
+        float dx=px-sentinelX,dz=pz-sentinelZ;
+        if(dx*dx+dz*dz<12.0f){if(playerHP>0)playerHP--;flashTimer=14;tone(200,3);if(playerHP==0)respawn();}
     }
 }
 static void update_game(u16 k,u16 just){
     float ax=0,az=0,fx=sn(yaw),fz=cs(yaw),ox=px,oz=pz,nx,nz;
+    float phase=(float)(tickCount&255u)*PI2/256.0f;
+    sentinelX=(stage==11?0.0f:2.9f)+sn(phase)*0.85f;
+    sentinelZ=(stage==11?-2.6f:0.6f)+cs(phase)*0.85f;
     if(just&KSTART){gameState=ST_PAUSE;return;}
     if(just&KA)fire_portal(0);
     if(just&KB)fire_portal(1);
     if(k&KLEFT)yaw-=0.035f;
     if(k&KRIGHT)yaw+=0.035f;
-    if(k&KUP){ax+=fx*0.006f;az+=fz*0.006f;}
+    if(k&KUP){ax+=fx*0.0072f;az+=fz*0.0072f;}
     if(k&KDOWN){ax-=fx*0.0048f;az-=fz*0.0048f;}
-    if(k&KL){ax+=fz*0.0046f;az-=fx*0.0046f;}
-    if(k&KR){ax-=fz*0.0046f;az+=fx*0.0046f;}
+    if(k&KL){ax+=fz*0.0054f;az-=fx*0.0054f;}
+    if(k&KR){ax-=fz*0.0054f;az+=fx*0.0054f;}
     vx=vx*0.91f+ax;vz=vz*0.91f+az;nx=px+vx;nz=pz+vz;
     if(!portal_cross(ox,oz,nx,nz)){if(!blocked(nx,pz))px=nx;else vx=0;if(!blocked(px,nz))pz=nz;else vz=0;}
     if(just&KSEL){
@@ -580,7 +593,7 @@ static void add_dynamic_models(void){
     triCount=staticTriCount;
     add_cube_model();add_portal_frame(portals[0],8);add_portal_frame(portals[1],10);
     if(stage>=5&&stage!=7&&stage!=8){
-        ex=stage==11?0.0f:2.9f;ez=stage==11?-2.6f:0.6f;
+        ex=sentinelX;ez=sentinelZ;
         box_mesh(v3(ex,0.3f,ez),v3(0.95f,0.25f,0.95f),18);
         octa(v3(ex,1.3f,ez),0.58f,18);octa(v3(ex,1.38f,ez+0.30f),0.13f,10);
         if((tickCount%80)<30)box_mesh(v3((ex+px)*0.5f,1.25f,(ez+pz)*0.5f),v3(0.045f,0.045f,mn(5.0f,af(pz-ez)+af(px-ex))),20);
