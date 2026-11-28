@@ -1,14 +1,14 @@
 # APERTURE ADVANCE — 3D STORY EDITION
 
-A native Game Boy Advance homebrew portal-puzzle adventure. The game uses a **software polygon renderer**: actual 3D coordinates, perspective projection, triangle rasterization, per-pixel depth testing, modeled rooms, props, portal frames, the weighted cube, sentinels, and a first-person portal device. It is written for the ARM7TDMI and the GBA's 240×160 display.
+A native Game Boy Advance homebrew portal-puzzle adventure. It uses a compact software polygon renderer with perspective projection, depth-tested triangles, low-poly 3D chambers, props, portals, a weighted cube, moving sentinels, and an original 12-chapter story.
 
-> The GBA has no dedicated 3D GPU. The game renders low-poly 3D in software at 120×80 and scales it to the GBA screen. This is polygonal 3D, not a raycasted 2D map or a browser simulation.
+## Performance design
 
-This is an original Portal-inspired story using original code, geometry, chamber layouts, and dialogue. It does not include proprietary Portal assets, dialogue, maps, or source code.
+The GBA has no dedicated 3D GPU. This game draws an 80×60 software 3D scene and scales it to the native 240×160 display. Solid box meshes use backface culling, the triangle rasterizer uses fixed-point edge/depth stepping, camera transforms are cached, and the game renders at a steady 30 Hz target while maintaining 60 Hz input and physics updates.
 
 ## Story campaign
 
-Twelve connected chapters follow Subject ECHO as AURA-9 turns a routine portal certification into a prison. ECHO discovers a forgotten service level, uncovers a falsified release record, reaches the reactor, breaks the AI's control network, and escapes to the surface.
+Twelve connected chapters follow Subject ECHO as the AURA-9 testing AI turns a routine portal certification into a prison. ECHO discovers a forgotten service level, uncovers a falsified release record, reaches the reactor, breaks the AI's control network, and escapes to the surface.
 
 1. First Contact
 2. Cube Protocol
@@ -23,7 +23,7 @@ Twelve connected chapters follow Subject ECHO as AURA-9 turns a routine portal c
 11. AURA's Domain
 12. The Last Test
 
-Each chapter has briefing and completion dialogue, a distinct chamber layout, 3D geometry, obstacles, portal panels, and puzzle progression. Later chambers add sentinel models and hazard fields. The ending closes the story and permits a replay.
+Each chapter has briefing/completion dialogue, a distinct chamber layout, obstacles, portal panels, weighted-cube puzzles, and chapter progression.
 
 ## Controls
 
@@ -32,34 +32,34 @@ Each chapter has briefing and completion dialogue, a distinct chamber layout, 3D
 | D-pad Up / Down | Walk forward / backward |
 | D-pad Left / Right | Turn |
 | L / R | Strafe |
-| A | Place the blue portal on its matching panel |
-| B | Place the amber portal on its matching panel |
-| SELECT | Pick up / drop the weighted cube |
-| START | Begin / continue story / pause |
+| A | Place blue portal on the blue panel |
+| B | Place amber portal on the amber panel |
+| SELECT | Pick up / drop weighted cube |
+| START | Pause / resume |
 
-Open aperture-advance.gba in mGBA. Map keyboard keys to the GBA buttons in mGBA's input settings.
+While paused: **A** restarts the current chamber, **B** toggles Story Assist, and **START** resumes.
+
+Portal aiming assistance changes the crosshair colour when the correct panel is in view. The HUD points toward the next panel, cube, pressure plate, or exit. Story Assist disables hazard and sentinel damage.
 
 ## Build
 
-Requires arm-none-eabi-gcc, arm-none-eabi-binutils, and Python 3.
+Requires `arm-none-eabi-gcc`, `arm-none-eabi-binutils`, and Python 3.
 
 ```sh
 make clean all
 ```
 
-Output: build/aperture-advance.gba.
+Output: `build/aperture-advance.gba`.
 
-GitHub Actions builds the ROM, checks its cartridge header, launches it in mGBA in a headless smoke test, and attaches the ROM to the v0.1.0 release on every successful push to main.
-
-## Hardware notes
-
-The GBA has a 240×160 screen, an ARM7TDMI CPU, and no dedicated 3D GPU. To fit the hardware, the game uses a low-poly scene, a 120×80 software framebuffer, compact geometry, and a palette. The current portal surfaces are modeled in 3D and transfer player position, direction, and momentum; they are stylized portal apertures rather than a recursively rendered view of the destination room.
+GitHub Actions builds the ROM, checks the GBA cartridge header, launches it in mGBA in a headless smoke test, and attaches the ROM to the `v0.1.0` release on every successful push to `main`.
 
 ## Project structure
 
-- src/main.c — software 3D renderer, triangle depth buffer, procedural meshes, player/cube physics, portal traversal, chapter story and puzzles
-- src/start.S — cartridge header and ARM7TDMI startup
-- gba.ld — ROM/EWRAM layout
-- Makefile — GBA ROM build
-- tools/fix_header.py — GBA header checksum
-- .github/workflows/build.yml — build, mGBA launch test, release upload
+- `src/main.c` — software 3D renderer, fixed-point triangle rasterizer, backface culling, procedural meshes, gameplay, portal traversal, story, and HUD
+- `src/start.S` — cartridge header and ARM7TDMI startup
+- `gba.ld` — ROM/EWRAM memory layout
+- `Makefile` — native GBA ROM build
+- `tools/fix_header.py` — GBA header checksum
+- `.github/workflows/build.yml` — build, mGBA launch test, and release upload
+
+This is an original Portal-inspired GBA homebrew game, not a one-to-one copy of Valve's commercial game or its proprietary assets.
