@@ -106,7 +106,7 @@ static const char* JOKER_DESC[12]={
 "+10 CHIPS PER CARD","X1.5 MULT EACH HAND","+1 DISCARD EACH BLIND","+50 CHIPS AND +2 MULT"
 };
 static const u8 JOKER_COST[12]={5,5,6,6,6,8,5,7,6,8,6,9};
-static const u32 TARGETS[3][3]={{300,450,650},{650,950,1400},{1400,2000,2800}};
+static const u32 BASE_TARGETS[3]={300,450,650};
 
 void *memset(void *dest,int value,unsigned int n){volatile u8* b=(volatile u8*)dest;unsigned int i;for(i=0;i<n;i++)b[i]=(u8)value;return dest;}
 void *memcpy(void *dest,const void *src,unsigned int n){volatile u8* d=(volatile u8*)dest;const volatile u8* s=(const volatile u8*)src;unsigned int i;for(i=0;i<n;i++)d[i]=s[i];return dest;}
@@ -296,9 +296,9 @@ static void start_blind(void){
         if(bossType==0&&handsLeft>1)handsLeft--;
         if(bossType==1&&discardsLeft>0)discardsLeft--;
     }else bossType=0;
-    targetScore=TARGETS[ante-1][blind];
+    targetScore=BASE_TARGETS[blind];
+    for(i=1;i<ante;i++)targetScore=(targetScore*3UL)/2UL;
     if(blind==2&&bossType==3)targetScore=(targetScore*5UL)/4UL;
-    if(blind==1)targetScore=(targetScore*1UL);
     fill_hand();scoreTimer=0;state=ST_HAND;
     statusLine[0]=0;
     tone(520+blind*140,4);
@@ -322,7 +322,7 @@ static void finish_blind(void){
 }
 static void advance_blind(void){
     if(blind<2)blind++;
-    else{blind=0;ante++;if(ante>3){state=ST_WIN;tone(1200,12);return;}}
+    else{blind=0;ante++;if(ante>8){state=ST_WIN;tone(1200,12);return;}}
     start_blind();
 }
 
@@ -462,7 +462,7 @@ static void draw_score_screen(void){
         sparkle(12+(ticks*3)%95,41,11);
         sparkle(106-(ticks*2)%90,49,10);
     }
-    text(4,77,"HAND LEVEL UP   NEXT",7);
+    text(4,75,"HAND LEVEL UP   NEXT",7);
 }
 static void draw_offer(int i){
     int id=shopOffers[i],x=4+i*39,selected=(i==shopFocus);
