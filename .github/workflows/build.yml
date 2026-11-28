@@ -22,13 +22,26 @@ jobs:
       - name: Install ARM7TDMI toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi
+          sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi mgba-sdl xvfb xauth
 
       - name: Build native GBA ROM
         run: |
           make clean all
           file build/aperture-advance.gba
           test -s build/aperture-advance.gba
+
+      - name: Smoke-test ROM in mGBA
+        run: |
+          set +e
+          timeout 8s xvfb-run -a mgba -l 15 build/aperture-advance.gba > build/mgba-smoke.log 2>&1
+          code=$?
+          set -e
+          if [ "$code" -ne 124 ]; then
+            cat build/mgba-smoke.log
+            echo "mGBA exited before the smoke-test timeout (exit code $code)"
+            exit 1
+          fi
+          cat build/mgba-smoke.log
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
