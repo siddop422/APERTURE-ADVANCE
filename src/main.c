@@ -204,6 +204,10 @@ static void add_tri_mode(V3 a,V3 b,V3 c,u8 color,u8 cull){
     tris[triCount].color=color;tris[triCount].cull=cull;triCount++;
 }
 static void add_tri(V3 a,V3 b,V3 c,u8 color){add_tri_mode(a,b,c,color,0);}
+static void solid_quad(V3 a,V3 b,V3 c,V3 d,u8 color){
+    add_tri_mode(a,b,c,color,1);
+    add_tri_mode(a,c,d,(u8)(color>3?color-1:color),1);
+}
 static void quad(V3 a,V3 b,V3 c,V3 d,u8 color){
     add_tri(a,b,c,color);add_tri(a,c,d,(u8)(color>3?color-1:color));
 }
@@ -493,17 +497,24 @@ static V3 camera_point(V3 p){
     return v3(right,up,dep);
 }
 typedef struct {float x,y,z;} SV;
-static SV project(V3 p){SV s;float invz=1.0f/p.z;s.x=60.0f+p.x*64.0f*invz;s.y=39.0f-p.y*64.0f*invz;s.z=invz;return s;}
+static SV project(V3 p){SV s;float invz=1.0f/p.z;s.x=40.0f+p.x*43.0f*invz;s.y=30.0f-p.y*48.0f*invz;s.z=invz;return s;}
 static int edge_fixed(int ax,int ay,int bx,int by,int x,int y){
     return (x-ax)*(by-ay)-(y-ay)*(bx-ax);
 }
-static void raster_tri(V3 wa,V3 wb,V3 wc,u8 color){
+static void raster_tri(V3 wa,V3 wb,V3 wc,u8 color,u8 cull){
     V3 ca=camera_point(wa),cb=camera_point(wb),cc=camera_point(wc);
     SV a,b,c,t;
     int ax,ay,bx,by,cx,cy,area,x0,x1,y0,y1,x,y;
     int e0row,e1row,e2row,e0,e1,e2,gx,gy,izrow;
     float fgx,fgy,start;
     if(ca.z<0.18f||cb.z<0.18f||cc.z<0.18f)return;
+    if(cull){
+        float ux=cb.x-ca.x,uy=cb.y-ca.y,uz=cb.z-ca.z;
+        float vx0=cc.x-ca.x,vy0=cc.y-ca.y,vz0=cc.z-ca.z;
+        float nx=uy*vz0-uz*vy0,ny=uz*vx0-ux*vz0,nz=ux*vy0-uy*vx0;
+        float facing=nx*(-ca.x-cb.x-cc.x)+ny*(-ca.y-cb.y-cc.y)+nz*(-ca.z-cb.z-cc.z);
+        if(facing<=0.0f)return;
+    }
     a=project(ca);b=project(cb);c=project(cc);
     a.x=mx(-W*2.0f,mn(W*3.0f,a.x));a.y=mx(-H*2.0f,mn(H*3.0f,a.y));
     b.x=mx(-W*2.0f,mn(W*3.0f,b.x));b.y=mx(-H*2.0f,mn(H*3.0f,b.y));
@@ -560,9 +571,9 @@ static void raster_tri(V3 wa,V3 wb,V3 wc,u8 color){
     }
 }
 static void render_triangles(void){
-    int i;prepare_camera();for(i=0;i<W*H;i++)depthBuffer[i]=0;fill(1);
+    int i;prepare_camera();memset(depthBuffer,0,sizeof(depthBuffer));fill(1);
     for(i=0;i<H;i++){int x;u8 c=i<34?(u8)(i<18?1:2):(u8)(i>61?3:4);for(x=0;x<W;x++)pixels[i*W+x]=c;}
-    for(i=0;i<triCount;i++)raster_tri(tris[i].a,tris[i].b,tris[i].c,tris[i].color);
+    for(i=0;i<triCount;i++)raster_tri(tris[i].a,tris[i].b,tris[i].c,tris[i].color,tris[i].cull);
 }
 static void add_dynamic_models(void){
     float ex,ez;
@@ -616,9 +627,13 @@ static void draw_win(void){
 }
 static void present(void){
     static u8 page=0;volatile u8*dst;int x,y;page^=1;dst=VRAM+(page?0xA000:0);
-    for(y=0;y<H;y++){volatile u8*r0=dst+(y*2)*240;volatile u8*r1=r0+240;const u8*s=pixels+y*W;
-        for(x=0;x<W;x++){u8 c=s[x];r0[x*2]=c;r0[x*2+1]=c;r1[x*2]=c;r1[x*2+1]=c;}}
-    while(REG_VCOUNT>=160){}while(REG_VCOUNT<160){}REG_DISPCNT=(u16)(0x0404|(page?0x0010:0));
+    for(y=0;y<160;y++){
+        volatile u8*row=dst+y*240;
+        const u8*src=pixels+((y*H)/160)*W;
+        for(x=0;x<240;x++)row[x]=src[(x*W)/240];
+    }
+    while(REG_VCOUNT>=160){}while(REG_VCOUNT<160){}
+    REG_DISPCNT=(u16)(0x0404|(page?0x0010:0));
 }
 int main(void){
     u16 k,j;sound_init();palette_init();REG_DISPCNT=0x0404;
