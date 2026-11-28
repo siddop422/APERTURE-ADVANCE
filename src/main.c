@@ -51,6 +51,7 @@ static Hazard hazards[12];
 static int hazardCount;
 static Portal portals[2];
 static float px,pz,py,pitch,yaw,vx,vz,vy;
+static float cameraSY,cameraCY,cameraSP,cameraCP;
 static float cubeX,cubeZ,cubeVX,cubeVZ,plateX,plateZ;
 static u8 cubeHeld,doorOpen,stage,gameState,dialogPage;
 static u8 playerHP,flashTimer;
@@ -464,14 +465,16 @@ static void update_game(u16 k,u16 just){
     if(flashTimer)flashTimer--;
 }
 
+static void prepare_camera(void){cameraSY=sn(yaw);cameraCY=cs(yaw);cameraSP=sn(pitch);cameraCP=cs(pitch);}
 static V3 camera_point(V3 p){
-    float dx=p.x-px,dz=p.z-pz,cp=cs(pitch),sp=sn(pitch);
-    float right=dx*cy()-dz*sy(),forward=dx*sy()+dz*cy();
-    float up=(p.y-py)*cp-forward*sp,dep=forward*cp+(p.y-py)*sp;
+    float dx=p.x-px,dz=p.z-pz;
+    float right=dx*cameraCY-dz*cameraSY,forward=dx*cameraSY+dz*cameraCY;
+    float up=(p.y-py)*cameraCP-forward*cameraSP;
+    float dep=forward*cameraCP+(p.y-py)*cameraSP;
     return v3(right,up,dep);
 }
 typedef struct {float x,y,z;} SV;
-static SV project(V3 p){SV s;float f=64.0f;s.x=60.0f+p.x*f/p.z;s.y=39.0f-p.y*f/p.z;s.z=p.z;return s;}
+static SV project(V3 p){SV s;float invz=1.0f/p.z;s.x=60.0f+p.x*64.0f*invz;s.y=39.0f-p.y*64.0f*invz;s.z=invz;return s;}
 static int edge_fixed(int ax,int ay,int bx,int by,int x,int y){
     return (x-ax)*(by-ay)-(y-ay)*(bx-ax);
 }
@@ -488,9 +491,9 @@ static void raster_tri(V3 wa,V3 wb,V3 wc,u8 color){
     c.x=mx(-W*2.0f,mn(W*3.0f,c.x));c.y=mx(-H*2.0f,mn(H*3.0f,c.y));
     a.x*=16.0f;a.y*=16.0f;b.x*=16.0f;b.y*=16.0f;c.x*=16.0f;c.y*=16.0f;
     ax=(int)a.x;ay=(int)a.y;bx=(int)b.x;by=(int)b.y;cx=(int)c.x;cy=(int)c.y;
-    a.z=mx(1.0f,mn(65535.0f,8192.0f/ca.z));
-    b.z=mx(1.0f,mn(65535.0f,8192.0f/cb.z));
-    c.z=mx(1.0f,mn(65535.0f,8192.0f/cc.z));
+    a.z=mx(1.0f,mn(65535.0f,8192.0f*a.z));
+    b.z=mx(1.0f,mn(65535.0f,8192.0f*b.z));
+    c.z=mx(1.0f,mn(65535.0f,8192.0f*c.z));
     area=edge_fixed(ax,ay,bx,by,cx,cy);
     if(area<0){
         t=b;b=c;c=t;
@@ -538,7 +541,7 @@ static void raster_tri(V3 wa,V3 wb,V3 wc,u8 color){
     }
 }
 static void render_triangles(void){
-    int i;for(i=0;i<W*H;i++)depthBuffer[i]=0;fill(1);
+    int i;prepare_camera();for(i=0;i<W*H;i++)depthBuffer[i]=0;fill(1);
     for(i=0;i<H;i++){int x;u8 c=i<34?(u8)(i<18?1:2):(u8)(i>61?3:4);for(x=0;x<W;x++)pixels[i*W+x]=c;}
     for(i=0;i<triCount;i++)raster_tri(tris[i].a,tris[i].b,tris[i].c,tris[i].color);
 }
