@@ -44,6 +44,7 @@ static u8 pixels[W*H];
 static float depthBuffer[W*H];
 static Tri tris[MAX_TRIS];
 static int triCount;
+static int staticTriCount;
 static Block blocks[MAX_BLOCKS];
 static int blockCount;
 static Hazard hazards[12];
@@ -162,7 +163,7 @@ static const u8* glyph(char c){
 }
 static void text(int x,int y,const char*s,u8 c){
     int ox=x,r,k;while(*s){const u8*g;if(*s=='\n'){x=ox;y+=7;s++;continue;}
-        g=glyph(*s++);for(r=0;r<5;r++)for(k=0;k<3;k++)if(g[r]&(1<<(2-k)))put(x+k,y+r,c);x+=4;}
+        if(x>115){x=ox;y+=7;}g=glyph(*s++);for(r=0;r<5;r++)for(k=0;k<3;k++)if(g[r]&(1<<(2-k)))put(x+k,y+r,c);x+=4;}
 }
 static u16 keys_now(void){return (u16)(~REG_KEYINPUT)&0x03FF;}
 static u16 key_pressed(u16 k){return (u16)(k&~oldKeys);}
@@ -352,6 +353,7 @@ static void build_world(void){
     portals[1].x=5.59f;portals[1].y=1.8f;portals[1].z=2.45f;portals[1].nx=-1;portals[1].nz=0;
     px=0.0f;pz=-0.6f;py=1.58f;yaw=0.0f;pitch=0.0f;vx=vz=vy=0;
     playerHP=3;flashTimer=0;statusLine="FIND THE CUBE";
+    staticTriCount=triCount;
 }
 static void begin_stage(int n){stage=(u8)n;doorOpen=0;build_world();dialogPage=0;gameState=ST_DIALOG;tone(640,5);}
 static int blocked(float x,float z){
@@ -482,6 +484,7 @@ static void render_triangles(void){
 }
 static void add_dynamic_models(void){
     float ex,ez;
+    triCount=staticTriCount;
     add_cube_model();add_portal_frame(portals[0],8);add_portal_frame(portals[1],10);
     if(stage>=5&&stage!=7&&stage!=8){
         ex=stage==11?0.0f:2.9f;ez=stage==11?-2.6f:0.6f;
