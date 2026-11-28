@@ -4,14 +4,14 @@
 
 ## Play loop
 
-Build poker hands from a shuffled 52-card deck. Select up to five cards, play them to score Chips × Mult, and beat the Small Blind, Big Blind, and a changing Boss Blind. Each blind gives you a cash reward and access to the shop. Buy Jokers to change your scoring engine, then push through three Antes to win the run.
+Build poker hands from a shuffled 52-card deck. Select up to five cards, play them to score Chips × Mult, and beat the Small Blind, Big Blind, and a changing Boss Blind. Each blind gives you a cash reward and access to the shop. Buy Jokers to change your scoring engine, then push through eight Antes to win the run.
 
 Included gameplay systems:
 
 - Standard 52-card deck, shuffle, draw, discard pile, and hand refill
 - Poker hand recognition: High Card, Pair, Two Pair, Three of a Kind, Straight, Flush, Full House, Four of a Kind, Straight Flush, and Royal Flush
 - Chips and Mult scoring, hand-level upgrades, score target meter, cash rewards, and a run-best score
-- Nine escalating blinds across three Antes, with Boss Blind penalties
+- Twenty-four escalating blinds across eight Antes, with Boss Blind penalties
 - Three-offer Joker shop, 12 unique Joker effects, five Joker slots, and paid rerolls
 - Run completion and game-over states
 - Pause menu and settings for animations, sound, high contrast, and automatic hand sorting
