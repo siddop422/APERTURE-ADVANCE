@@ -103,7 +103,6 @@ static u16 previousKeys;
 static const char* statusText = "FIND THE ENERGY CUBE";
 
 static float absf1(float v) { return v < 0.0f ? -v : v; }
-static float minf1(float a, float b) { return a < b ? a : b; }
 static float maxf1(float a, float b) { return a > b ? a : b; }
 static float clampf1(float v, float lo, float hi) {
     if (v < lo) return lo;
@@ -505,7 +504,7 @@ static void load_level(u8 level) {
     playerX = 2.6f;
     playerY = 8.45f;
     velocityX = velocityY = 0.0f;
-    cubeX = 4.4f;
+    cubeX = level == 4 ? 3.3f : 4.4f;
     cubeY = 8.45f;
     cubeVX = cubeVY = 0.0f;
     plateX = 12.4f;
