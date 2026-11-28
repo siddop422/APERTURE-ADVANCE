@@ -58,6 +58,18 @@ static u16 oldKeys;
 static u32 tickCount;
 static const char* statusLine="FIND THE CUBE";
 
+/* GCC may emit these helpers for small aggregate copies on bare metal. */
+void *memcpy(void *dest,const void *src,unsigned int n){
+    u8 *d=(u8*)dest;const u8 *s=(const u8*)src;unsigned int i;
+    for(i=0;i<n;i++)d[i]=s[i];
+    return dest;
+}
+void *memset(void *dest,int value,unsigned int n){
+    u8 *d=(u8*)dest;unsigned int i;
+    for(i=0;i<n;i++)d[i]=(u8)value;
+    return dest;
+}
+
 static const s16 SIN64[65]={
 0,402,804,1205,1606,2006,2404,2801,3196,3590,3981,4370,4756,5139,
 5520,5897,6270,6639,7005,7366,7723,8076,8423,8765,9102,9434,9760,
@@ -464,7 +476,8 @@ static void raster_tri(V3 wa,V3 wb,V3 wc,u8 color){
     SV a,b,c;float area,invArea;int x0,x1,y0,y1,x,y;
     if(ca.z<0.18f||cb.z<0.18f||cc.z<0.18f)return;
     a=project(ca);b=project(cb);c=project(cc);area=edge(a.x,a.y,b.x,b.y,c.x,c.y);
-    if(af(area)<0.01f)return;invArea=1.0f/area;
+    if(af(area)<0.01f)return;
+    invArea=1.0f/area;
     x0=(int)mx(0.0f,mn(a.x,mn(b.x,c.x)));x1=(int)mn(W-1,mx(a.x,mx(b.x,c.x)));
     y0=(int)mx(0.0f,mn(a.y,mn(b.y,c.y)));y1=(int)mn(H-1,mx(a.y,mx(b.y,c.y)));
     for(y=y0;y<=y1;y++)for(x=x0;x<=x1;x++){
