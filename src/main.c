@@ -41,7 +41,7 @@ typedef struct { float x,y,z,nx,nz; u8 active; } Portal;
 typedef struct { float x,z; } Hazard;
 
 static u8 pixels[W*H];
-static float depthBuffer[W*H];
+static u16 depthBuffer[W*H];
 static Tri tris[MAX_TRIS];
 static int triCount;
 static int staticTriCount;
@@ -491,7 +491,7 @@ static void raster_tri(V3 wa,V3 wb,V3 wc,u8 color){
     }
 }
 static void render_triangles(void){
-    int i;for(i=0;i<W*H;i++)depthBuffer[i]=999.0f;fill(1);
+    int i;for(i=0;i<W*H;i++)depthBuffer[i]=0;fill(1);
     for(i=0;i<H;i++){int x;u8 c=i<34?(u8)(i<18?1:2):(u8)(i>61?3:4);for(x=0;x<W;x++)pixels[i*W+x]=c;}
     for(i=0;i<triCount;i++)raster_tri(tris[i].a,tris[i].b,tris[i].c,tris[i].color);
 }
@@ -548,9 +548,9 @@ int main(void){
     stage=0;doorOpen=0;build_world();gameState=ST_TITLE;
     for(;;){
         k=keys_now();j=key_pressed(k);tickCount++;
-        if(gameState==ST_TITLE){if(j&KSTART)begin_stage(0);draw_title();}
+        if(gameState==ST_TITLE){if(j&(KSTART|KA|KB|KSEL))begin_stage(0);draw_title();}
         else if(gameState==ST_DIALOG){
-            if(j&(KSEL|KSTART)){
+            if(j&(KSEL|KSTART|KA|KB)){
                 if(dialogPage==0){gameState=ST_GAME;statusLine="FIND THE CUBE";tone(780,4);}
                 else if(stage>=11){gameState=ST_WIN;tone(1200,12);}
                 else begin_stage(stage+1);
