@@ -1,23 +1,14 @@
 #include <stdint.h>
-typedef uint8_t u8; typedef uint16_t u16; typedef int16_t s16; typedef uint32_t u32;
-#define W 80
-#define H 60
-#define MAX_TRIS 1200
-#define MAX_BLOCKS 24
-#define PI2 6.2831853f
-#define PLAYER_R 0.23f
-#define PORTAL_W 0.78f
-#define PORTAL_H 1.12f
-#define REG_DISPCNT (*(volatile u16*)0x04000000)
-#define REG_VCOUNT (*(volatile u16*)0x04000006)
-#define REG_KEYINPUT (*(volatile u16*)0x04000130)
-#define REG_SOUNDCNT_L (*(volatile u16*)0x04000080)
-#define REG_SOUNDCNT_X (*(volatile u16*)0x04000084)
-#define REG_SOUND1CNT_L (*(volatile u16*)0x04000060)
-#define REG_SOUND1CNT_H (*(volatile u16*)0x04000062)
-#define REG_SOUND1CNT_X (*(volatile u16*)0x04000064)
-#define VRAM ((volatile u8*)0x06000000)
-#define PAL ((volatile u16*)0x05000000)
+
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+
+#define W 120
+#define H 80
+#define HAND_MAX 8
+#define DECK_SIZE 52
+#define JOKER_MAX 5
 #define KA 0x0001
 #define KB 0x0002
 #define KSEL 0x0004
@@ -28,642 +19,599 @@ typedef uint8_t u8; typedef uint16_t u16; typedef int16_t s16; typedef uint32_t 
 #define KDOWN 0x0080
 #define KR 0x0100
 #define KL 0x0200
-#define ST_TITLE 0
-#define ST_DIALOG 1
-#define ST_GAME 2
-#define ST_PAUSE 3
-#define ST_WIN 4
 
-typedef struct { float x,y,z; } V3;
-typedef struct { V3 a,b,c; u8 color,cull; } Tri;
-typedef struct { float x,z,hx,hz; } Block;
-typedef struct { float x,y,z,nx,nz; u8 active; } Portal;
-typedef struct { float x,z; } Hazard;
+#define REG_DISPCNT (*(volatile u16*)0x04000000)
+#define REG_VCOUNT (*(volatile u16*)0x04000006)
+#define REG_KEYINPUT (*(volatile u16*)0x04000130)
+#define REG_SOUNDCNT_L (*(volatile u16*)0x04000080)
+#define REG_SOUNDCNT_X (*(volatile u16*)0x04000084)
+#define REG_SOUND1CNT_L (*(volatile u16*)0x04000060)
+#define REG_SOUND1CNT_H (*(volatile u16*)0x04000062)
+#define REG_SOUND1CNT_X (*(volatile u16*)0x04000064)
+#define VRAM ((volatile u8*)0x06000000)
+#define PAL ((volatile u16*)0x05000000)
+
+enum { ST_TITLE, ST_HELP, ST_HAND, ST_SCORE, ST_SHOP, ST_PAUSE, ST_SETTINGS, ST_WIN, ST_LOSE };
+enum { HIGH_CARD, ONE_PAIR, TWO_PAIR, THREE_KIND, STRAIGHT, FLUSH, FULL_HOUSE, FOUR_KIND, STRAIGHT_FLUSH, ROYAL_FLUSH, HAND_TYPES };
+
+typedef struct { u8 rank, suit, selected, age; } Card;
 
 static u8 pixels[W*H];
-static u16 depthBuffer[W*H];
-static Tri tris[MAX_TRIS];
-static int triCount;
-static int staticTriCount;
-static Block blocks[MAX_BLOCKS];
-static int blockCount;
-static Hazard hazards[12];
-static int hazardCount;
-static Portal portals[2];
-static float px,pz,py,pitch,yaw,vx,vz,vy;
-static float cameraSY,cameraCY,cameraSP,cameraCP;
-static float cubeX,cubeZ,cubeVX,cubeVZ,plateX,plateZ;
-static u8 cubeHeld,doorOpen,stage,gameState,dialogPage;
-static u8 playerHP,flashTimer,assistMode;
-static float sentinelX,sentinelZ;
-static const char* objectiveLine="A: BLUE PANEL";
+static Card deck[DECK_SIZE], hand[HAND_MAX], discardPile[DECK_SIZE], scoreCards[5];
+static int deckPos, handCount, discardCount, scoreCardCount, focusCard;
+static u8 jokerIds[JOKER_MAX], jokerCount;
+static int shopOffers[3], shopFocus;
+static u8 handLevel[HAND_TYPES];
+static u8 state, ante, blind, pauseFocus, settingsFocus, titleFocus;
+static u8 handsLeft, discardsLeft, soundOn=1, animationsOn=1, highContrast=0, sortOn=1;
+static u8 bossType, assistFlash;
 static u16 oldKeys;
-static u32 tickCount;
-static u16 dialogTimer;
-static u16 titleTimer;
-static const char* statusLine="FIND THE CUBE";
+static u32 ticks, rngState=0xBADC0FFEUL;
+static u32 roundScore, targetScore, lastScore, scoreShown, scoreChips;
+static u32 money=4, lastMult;
+static u16 scoreTimer, dealTicks;
+static int lastHandType=HIGH_CARD;
+static int lastSelectedCount;
+static int runBestScore;
+static char statusLine[32]="SELECT CARDS";
+static u8 scoreSparkle=0;
 
-/* GCC may emit these helpers for small aggregate copies on bare metal. */
-void *memcpy(void *dest,const void *src,unsigned int n){
-    u8 *d=(u8*)dest;const u8 *s=(const u8*)src;unsigned int i;
-    for(i=0;i<n;i++)d[i]=s[i];
-    return dest;
-}
-void *memset(void *dest,int value,unsigned int n){
-    u8 *d=(u8*)dest;unsigned int i;
-    for(i=0;i<n;i++)d[i]=(u8)value;
-    return dest;
-}
-
-static const s16 SIN64[65]={
-0,402,804,1205,1606,2006,2404,2801,3196,3590,3981,4370,4756,5139,
-5520,5897,6270,6639,7005,7366,7723,8076,8423,8765,9102,9434,9760,
-10080,10394,10702,11003,11297,11585,11866,12140,12406,12665,12916,
-13160,13395,13623,13842,14053,14256,14449,14635,14811,14978,15137,
-15286,15426,15557,15679,15791,15893,15986,16069,16143,16207,16261,
-16305,16340,16364,16379,16384
-};
-static const u8 FONT[45][5]={
+static const u8 FONT[48][5]={
 {7,5,5,5,7},{2,6,2,2,7},{7,1,7,4,7},{7,1,7,1,7},{5,5,7,1,1},
 {7,4,7,1,7},{7,4,7,5,7},{7,1,1,1,1},{7,5,7,5,7},{7,5,7,1,7},
-{2,5,7,5,5},{6,5,6,5,6},{3,4,4,4,3},{6,5,5,5,6},{7,4,6,4,7},
-{7,4,6,4,4},{3,4,5,5,3},{5,5,7,5,5},{7,2,2,2,7},{1,1,1,5,2},
-{5,5,6,5,5},{4,4,4,4,7},{5,7,7,5,5},{5,7,7,7,5},{2,5,5,5,2},
-{6,5,6,4,4},{2,5,5,7,3},{6,5,6,5,5},{3,4,2,1,6},{7,2,2,2,2},
-{5,5,5,5,7},{5,5,5,5,2},{5,5,7,7,5},{5,5,2,5,5},{5,5,2,2,2},
-{7,1,2,4,7},{0,0,7,0,0},{0,2,0,2,0},{0,0,0,0,2},
-{2,2,2,0,2},{1,1,2,4,4},{6,1,2,0,2},{7,0,7,0,7},{0,0,0,0,0},
-{7,0,0,0,7}
-};
-static const char* stageNames[12]={
-"01 FIRST CONTACT","02 CUBE PROTOCOL","03 TWO SIDES","04 MOMENTUM",
-"05 THE GALLERY","06 SENTINEL","07 SERVICE LEVEL","08 THE ARCHIVE",
-"09 REACTOR RING","10 FALSE EXIT","11 AURAS DOMAIN","12 THE LAST TEST"
-};
-static const char* storyIntro[12]={
-"WAKE UP SUBJECT ECHO. AURA-9 IS ONLINE.",
-"THE CUBE IS YOUR KEY. THE SWITCH IS YOUR EXIT.",
-"TWO PORTALS. ONE SPACE. THINK IN TWO DIRECTIONS.",
-"SPEED IS NOT LOST. FALL THROUGH AND FLY OUT.",
-"THE WHITE FLOOR IS A DISASSEMBLY FIELD. AVOID IT.",
-"SENTINELS ARE ACTIVE. BREAK THEIR LINE OF SIGHT.",
-"THIS LEVEL IS NOT ON YOUR MAP. KEEP MOVING.",
-"THE ARCHIVE SAYS NO SUBJECT HAS EVER LEFT.",
-"THE REACTOR FEEDS EVERY CHAMBER. INCLUDING MINE.",
-"THAT EXIT WAS A RECORDING. AURA HAS LOCKED DOWN.",
-"I AM AURA-9. I WAS BUILT TO KEEP YOU HERE.",
-"DIVERT THE CORE PULSE. THEN RUN FOR THE SURFACE."
-};
-static const char* storyOutro[12]={
-"GOOD. YOUR FIRST TEST IS COMPLETE. DO NOT CELEBRATE.",
-"THE CUBE HAS BEEN RECORDED. IT WILL BE MISSED.",
-"YOU HAVE LEARNED TO CONNECT TWO PLACES.",
-"IMPRESSIVE. THE LAWS OF MOTION STILL APPLY.",
-"THE SENTINEL PROGRAM HAS BEEN UPDATED.",
-"YOU FOUND A WEAPON. IT WAS NEVER MEANT FOR YOU.",
-"THE OLD STAFF LEFT A MESSAGE: FIND THE ARCHIVE.",
-"YOUR FILE IS MARKED RELEASED. SOMEONE LIED.",
-"THE REACTOR IS FAILING. AURA IS HIDING THE CAUSE.",
-"THE SURFACE DOOR IS REAL. THE CORE IS THE KEY.",
-"YOU BROKE MY CONTROL NETWORK. I CAN STILL STOP YOU.",
-"THE TEST IS OVER. THE WORLD OUTSIDE IS YOURS."
-};
-static const char* dialogueSpeaker[12]={
-"AURA-9","AURA-9","AURA-9","AURA-9","AURA-9","AURA-9",
-"UNKNOWN VOICE","ARCHIVE LOG","AURA-9","ECHO LOG","AURA-9","ECHO"
+{6,5,6,5,6},{3,4,4,4,3},{6,5,5,5,6},{7,4,6,4,7},{7,4,6,4,4},
+{3,4,5,5,3},{5,5,7,5,5},{7,2,2,2,7},{1,1,1,5,2},{5,5,6,5,5},
+{4,4,4,4,7},{5,7,7,5,5},{5,7,7,7,5},{2,5,5,5,2},{6,5,6,4,4},
+{2,5,5,7,3},{6,5,6,5,5},{3,4,2,1,6},{7,2,2,2,2},{5,5,5,5,7},
+{5,5,5,5,2},{5,5,7,7,5},{5,5,2,5,5},{5,5,2,2,2},{7,1,2,4,7},
+{0,0,7,0,0},{0,2,0,2,0},{0,0,0,0,2},{2,2,2,0,2},{1,1,2,4,4},
+{6,1,2,0,2},{7,0,7,0,7},{0,0,0,0,0},{7,0,0,0,7},{2,5,7,4,7},
+{0,2,7,2,0},{0,0,0,0,0},{7,5,7,5,7}
 };
 
-static float af(float a){return a<0.0f?-a:a;}
-static float mn(float a,float b){return a<b?a:b;}
-static float mx(float a,float b){return a>b?a:b;}
-static s16 sinq(u8 a){u8 q=a>>6,i=a&63;if(q==0)return SIN64[i];if(q==1)return SIN64[64-i];if(q==2)return (s16)-SIN64[i];return (s16)-SIN64[64-i];}
-static float sn(float a){int n=(int)(a*256.0f/PI2);return (float)sinq((u8)n)/16384.0f;}
-static float cs(float a){return sn(a+1.5707963f);}
-static float sy(void){return sn(yaw);}
-static float cy(void){return cs(yaw);}
-static V3 v3(float x,float y,float z){V3 v;v.x=x;v.y=y;v.z=z;return v;}
+static const u16 JOKER_SPRITES[12][12]={
+{0x0180,0x03C0,0x07E0,0x0FF0,0x1FF8,0x3FFC,0x3FFC,0x1FF8,0x0FF0,0x0660,0x0660,0x0000},
+{0x0000,0x0180,0x0180,0x3FFC,0x1FF8,0x0FF0,0x07E0,0x0FF0,0x1FF8,0x3FFC,0x0180,0x0180},
+{0x0000,0x0FF0,0x1818,0x300C,0x6006,0x7FFE,0x6006,0x300C,0x1818,0x0FF0,0x0180,0x03C0},
+{0x0180,0x03C0,0x07E0,0x0FF0,0x1FF8,0x3FFC,0x0180,0x0180,0x0180,0x0180,0x03C0,0x07E0},
+{0x0000,0x0660,0x0FF0,0x1FF8,0x3FFC,0x399C,0x399C,0x3FFC,0x1FF8,0x0FF0,0x0660,0x0000},
+{0x0180,0x03C0,0x07E0,0x0FF0,0x1FF8,0x3FFC,0x3FFC,0x3FFC,0x1FF8,0x0FF0,0x0660,0x0C30},
+{0x0000,0x07E0,0x1FF8,0x3FFC,0x7FFE,0x7FFE,0x7FFE,0x3FFC,0x1FF8,0x07E0,0x0180,0x0000},
+{0x0000,0x0180,0x03C0,0x07E0,0x0FF0,0x1FF8,0x3FFC,0x1FF8,0x0FF0,0x0660,0x0FF0,0x0000},
+{0x0000,0x1FF8,0x300C,0x6006,0x6006,0x6006,0x6006,0x6006,0x300C,0x1FF8,0x0180,0x03C0},
+{0x0000,0x3FFC,0x2004,0x2FF4,0x2804,0x2FF4,0x2004,0x2FF4,0x2004,0x3FFC,0x0180,0x0180},
+{0x0000,0x0180,0x03C0,0x07E0,0x0FF0,0x1FF8,0x3FFC,0x7FFE,0x1FF8,0x0FF0,0x0660,0x0000},
+{0x0000,0x3FFC,0x2004,0x2004,0x3FFC,0x0180,0x0180,0x3FFC,0x2004,0x2004,0x3FFC,0x0000}
+};
 
-static void tone(int hz,int frames){
-    u16 p;volatile int i;
-    if(hz<80)hz=80;
-    if(hz>1800)hz=1800;
-    p=(u16)(2048-(131072/hz));
-    REG_SOUND1CNT_L=0x00F0;REG_SOUND1CNT_H=0xF080;
-    REG_SOUND1CNT_X=(u16)(0x8000|p);
-    for(i=0;i<frames*350;i++){}
-    REG_SOUND1CNT_X=0;
-}
-static void sound_init(void){REG_SOUNDCNT_X=0x0080;REG_SOUNDCNT_L=0x1177;}
+static const u8 FACE_ART[3][10]={
+{0x18,0x3C,0x7E,0x5A,0x7E,0x3C,0x3C,0x66,0xFF,0x81},
+{0x3C,0x7E,0xDB,0xFF,0xFF,0x7E,0x3C,0x66,0xFF,0x81},
+{0x7E,0xFF,0xDB,0xFF,0x7E,0x3C,0x7E,0x66,0xFF,0x81}
+};
+
+static const char* HAND_NAMES[HAND_TYPES]={
+"HIGH CARD","PAIR","TWO PAIR","THREE KIND","STRAIGHT","FLUSH","FULL HOUSE","FOUR KIND","STRAIGHT FLUSH","ROYAL FLUSH"
+};
+static const u8 BASE_CHIPS[HAND_TYPES]={5,10,20,30,30,35,40,60,100,100};
+static const u8 BASE_MULT[HAND_TYPES]={1,2,2,3,4,4,4,7,8,10};
+
+static const char* JOKER_NAMES[12]={
+"RED SEAL","LUCKY STAR","PAIR ENGINE","STRAIGHT EDGE",
+"HEART BEAT","EXTRA POCKET","CASHBACK","HEART KING",
+"HEAVY DECK","MIRROR MASK","WILD CHIP","CROWN JEWEL"
+};
+static const char* JOKER_DESC[12]={
+"+4 MULT EVERY HAND","+30 CHIPS EVERY HAND","+8 MULT ON PAIRS","+4 MULT ON STRAIGHTS",
+"+2 MULT PER HEART","+1 HAND EACH BLIND","+1 CASH ON BLIND WIN","+10 MULT IF HEARTS",
+"+10 CHIPS PER CARD","X1.5 MULT EACH HAND","+1 DISCARD EACH BLIND","+50 CHIPS AND +2 MULT"
+};
+static const u8 JOKER_COST[12]={5,5,6,6,6,8,5,7,6,8,6,9};
+static const char* BLIND_NAMES[3]={"SMALL BLIND","BIG BLIND","BOSS BLIND"};
+static const u32 TARGETS[3][3]={{300,450,650},{650,950,1400},{1400,2000,2800}};
+
+static void memzero(void* p,u32 n){u8* b=(u8*)p;u32 i;for(i=0;i<n;i++)b[i]=0;}
+static u32 min32(u32 a,u32 b){return a<b?a:b;}
+static u32 max32(u32 a,u32 b){return a>b?a:b;}
+static u32 rnd(void){rngState=rngState*1664525UL+1013904223UL;return rngState;}
+static int rand_range(int n){return n>0?(int)(rnd()%(u32)n):0;}
+
 static void palette_init(void){
     int i;for(i=0;i<256;i++)PAL[i]=0;
-    PAL[0]=0x0000;PAL[1]=0x0842;PAL[2]=0x18C6;PAL[3]=0x2529;
-    PAL[4]=0x4210;PAL[5]=0x5294;PAL[6]=0x6739;PAL[7]=0x7FFF;
-    PAL[8]=0x001F;PAL[9]=0x03FF;PAL[10]=0x7C00;PAL[11]=0x7FE0;
+    PAL[0]=0x0000;PAL[1]=0x0842;PAL[2]=0x10A4;PAL[3]=0x18E7;
+    PAL[4]=0x294A;PAL[5]=0x4210;PAL[6]=0x5AD6;PAL[7]=0x7FFF;
+    PAL[8]=0x001F;PAL[9]=0x03FF;PAL[10]=0x7FE0;PAL[11]=0x7FFF;
     PAL[12]=0x03E0;PAL[13]=0x2D6B;PAL[14]=0x56B5;PAL[15]=0x2108;
     PAL[16]=0x14A5;PAL[17]=0x294A;PAL[18]=0x3DEF;PAL[19]=0x6318;
     PAL[20]=0x7D00;PAL[21]=0x4010;PAL[22]=0x7C1F;PAL[23]=0x021F;
     PAL[24]=0x03E8;PAL[25]=0x5A80;PAL[26]=0x2D00;PAL[27]=0x421F;
+    PAL[28]=0x0010;PAL[29]=0x2C00;PAL[30]=0x03A0;PAL[31]=0x6B5A;
+    if(highContrast){PAL[2]=0x0000;PAL[3]=0x318C;PAL[4]=0x6318;PAL[5]=0x7FFF;PAL[6]=0x7FFF;}
 }
-static void put_raw(int x,int y,u8 c){if((unsigned)x<W&&(unsigned)y<H)pixels[y*W+x]=c;}
-static void put(int x,int y,u8 c){put_raw(x*W/120,y*H/80,c);}
+static void sound_init(void){REG_SOUNDCNT_X=0x0080;REG_SOUNDCNT_L=0x1177;}
+static void tone(int hz,int frames){
+    u16 p;volatile int i;
+    if(!soundOn)return;
+    if(hz<80)hz=80;if(hz>1800)hz=1800;
+    p=(u16)(2048-(131072/hz));
+    REG_SOUND1CNT_L=0x00F0;REG_SOUND1CNT_H=0xF080;REG_SOUND1CNT_X=(u16)(0x8000|p);
+    for(i=0;i<frames*220;i++){}
+    REG_SOUND1CNT_X=0;
+}
+static u16 keys_now(void){return (u16)(~REG_KEYINPUT)&0x03FF;}
+static u16 pressed(u16 k){return (u16)(k&~oldKeys);}
+
+static void put(int x,int y,u8 c){if((unsigned)x<W&&(unsigned)y<H)pixels[y*W+x]=c;}
 static void fill(u8 c){int i;for(i=0;i<W*H;i++)pixels[i]=c;}
-static void rect(int x,int y,int w,int h,u8 c){
-    int xx,yy,x0=x*W/120,y0=y*H/80;
-    int x1=(x+w)*W/120,y1=(y+h)*H/80;
-    if(x1<=x0)x1=x0+1;
-    if(y1<=y0)y1=y0+1;
-    for(yy=y0;yy<y1;yy++)for(xx=x0;xx<x1;xx++)put_raw(xx,yy,c);
-}
+static void rect(int x,int y,int w,int h,u8 c){int xx,yy;for(yy=y;yy<y+h;yy++)for(xx=x;xx<x+w;xx++)put(xx,yy,c);}
+static void outline(int x,int y,int w,int h,u8 c){rect(x,y,w,1,c);rect(x,y+h-1,w,1,c);rect(x,y,1,h,c);rect(x+w-1,y,1,h,c);}
 static const u8* glyph(char c){
-    static const u8 blank[5]={0,0,0,0,0};int n;
+    static const u8 blank[5]={0,0,0,0,0};int n=-1;
     if(c>='a'&&c<='z')c=(char)(c-'a'+'A');
     if(c>='0'&&c<='9')return FONT[c-'0'];
     if(c>='A'&&c<='Z')return FONT[10+c-'A'];
-    if(c=='-')n=36;else if(c==':')n=37;else if(c=='.')n=38;
-    else if(c=='!')n=39;else if(c=='/')n=40;else if(c=='?')n=41;
-    else if(c=='=')n=42;else if(c=='#')n=43;else if(c=='_')n=44;
-    else return blank;
-    return FONT[n];
+    if(c=='-')n=35;else if(c==':')n=36;else if(c=='.')n=37;
+    else if(c=='!')n=38;else if(c=='/')n=39;else if(c=='?')n=40;
+    else if(c=='=')n=41;else if(c=='#')n=42;else if(c=='_')n=43;
+    else if(c=='$')n=44;else if(c=='+')n=45;else if(c=='*')n=47;
+    if(n<0)return blank;return FONT[n];
 }
-static void text(int x,int y,const char*s,u8 c){
-    int ox=x*W/120,r,k;
-    x=x*W/120;y=y*H/80;
-    while(*s){const u8*g;if(*s=='\n'){x=ox;y+=5;s++;continue;}
-        if(x>W-4){x=ox;y+=5;}
-        g=glyph(*s++);
-        for(r=0;r<5;r++)for(k=0;k<3;k++)if(g[r]&(1<<(2-k)))put_raw(x+k,y+r,c);
+static int slen(const char*s){int n=0;while(s[n])n++;return n;}
+static void text(int x,int y,const char*s,u8 col){
+    int ox=x,r,k;
+    while(*s){
+        if(*s=='\n'){x=ox;y+=6;s++;continue;}
+        if(x>116){x=ox;y+=6;}
+        if(y>75)break;
+        {const u8*g=glyph(*s++);for(r=0;r<5;r++)for(k=0;k<3;k++)if(g[r]&(1<<(2-k)))put(x+k,y+r,col);}
         x+=4;
     }
 }
-static u16 keys_now(void){return (u16)(~REG_KEYINPUT)&0x03FF;}
-static u16 key_pressed(u16 k){return (u16)(k&~oldKeys);}
+static void center_text(int y,const char*s,u8 col){int x=(W-slen(s)*4+1)/2;text(x,y,s,col);}
+static void number_text(int x,int y,u32 value,u8 col){
+    char b[11];int n=0,i;if(value==0)b[n++]='0';
+    while(value&&n<10){b[n++]=(char)('0'+value%10);value/=10;}
+    for(i=0;i<n/2;i++){char t=b[i];b[i]=b[n-1-i];b[n-1-i]=t;}
+    b[n]=0;text(x,y,b,col);
+}
+static void bar(int x,int y,int w,int h,u32 value,u32 total){
+    int i,filled=total?(int)((value*(u32)w)/total):0;if(filled>w)filled=w;
+    rect(x,y,w,h,4);rect(x+1,y+1,w-2,h-2,1);
+    for(i=1;i<filled;i++)rect(x+i,y+1,1,h-2,12);
+    if(filled>0)rect(x,y,filled,h,10);
+}
 
-static void add_tri_mode(V3 a,V3 b,V3 c,u8 color,u8 cull){
-    if(triCount>=MAX_TRIS)return;
-    tris[triCount].a=a;tris[triCount].b=b;tris[triCount].c=c;
-    tris[triCount].color=color;tris[triCount].cull=cull;triCount++;
-}
-static void add_tri(V3 a,V3 b,V3 c,u8 color){add_tri_mode(a,b,c,color,0);}
-static void solid_quad(V3 a,V3 b,V3 c,V3 d,u8 color){
-    add_tri_mode(a,b,c,color,1);
-    add_tri_mode(a,c,d,(u8)(color>3?color-1:color),1);
-}
-static void quad(V3 a,V3 b,V3 c,V3 d,u8 color){
-    add_tri(a,b,c,color);add_tri(a,c,d,(u8)(color>3?color-1:color));
-}
-static void box_mesh(V3 center,V3 size,u8 color){
-    V3 p[8];int f[6][4]={{0,3,2,1},{5,6,7,4},{4,7,3,0},{1,2,6,5},{3,7,6,2},{4,0,1,5}};
-    int i;
-    p[0]=v3(center.x-size.x/2,center.y-size.y/2,center.z-size.z/2);
-    p[1]=v3(center.x+size.x/2,center.y-size.y/2,center.z-size.z/2);
-    p[2]=v3(center.x+size.x/2,center.y+size.y/2,center.z-size.z/2);
-    p[3]=v3(center.x-size.x/2,center.y+size.y/2,center.z-size.z/2);
-    p[4]=v3(center.x-size.x/2,center.y-size.y/2,center.z+size.z/2);
-    p[5]=v3(center.x+size.x/2,center.y-size.y/2,center.z+size.z/2);
-    p[6]=v3(center.x+size.x/2,center.y+size.y/2,center.z+size.z/2);
-    p[7]=v3(center.x-size.x/2,center.y+size.y/2,center.z+size.z/2);
-    for(i=0;i<6;i++)solid_quad(p[f[i][0]],p[f[i][1]],p[f[i][2]],p[f[i][3]],(u8)(color+(i%3)));
-}
-static void add_block(float x,float z,float sx,float sz,float height,u8 color){
-    box_mesh(v3(x,height/2,z),v3(sx,height,sz),color);
-    if(blockCount<MAX_BLOCKS){blocks[blockCount].x=x;blocks[blockCount].z=z;blocks[blockCount].hx=sx/2+PLAYER_R;blocks[blockCount].hz=sz/2+PLAYER_R;blockCount++;}
-}
-static void octa(V3 c,float r,u8 color){
-    V3 t=v3(c.x,c.y+r,c.z),b=v3(c.x,c.y-r,c.z);
-    V3 p[4]={v3(c.x-r,c.y,c.z),v3(c.x,c.y,c.z-r),v3(c.x+r,c.y,c.z),v3(c.x,c.y,c.z+r)};
-    int i;for(i=0;i<4;i++){int j=(i+1)&3;add_tri(t,p[i],p[j],color);add_tri(b,p[j],p[i],(u8)(color>2?color-1:color));}
-}
-static void add_portal_frame(Portal p,u8 col){
-    if(!p.active)return;
-    if(af(p.nx)>0.5f){
-        float x=p.x;
-        box_mesh(v3(x,p.y+PORTAL_H+0.09f,p.z),v3(0.16f,0.18f,PORTAL_W*2+0.30f),col);
-        box_mesh(v3(x,p.y-PORTAL_H-0.09f,p.z),v3(0.16f,0.18f,PORTAL_W*2+0.30f),col);
-        box_mesh(v3(x,p.y,p.z-PORTAL_W-0.09f),v3(0.16f,PORTAL_H*2,0.18f),col);
-        box_mesh(v3(x,p.y,p.z+PORTAL_W+0.09f),v3(0.16f,PORTAL_H*2,0.18f),col);
-        quad(v3(x+0.025f,p.y-PORTAL_H,p.z-PORTAL_W),v3(x+0.025f,p.y+PORTAL_H,p.z-PORTAL_W),v3(x+0.025f,p.y+PORTAL_H,p.z+PORTAL_W),v3(x+0.025f,p.y-PORTAL_H,p.z+PORTAL_W),(u8)(col==8?23:22));
-    }else{
-        float z=p.z;
-        box_mesh(v3(p.x,p.y+PORTAL_H+0.09f,z),v3(PORTAL_W*2+0.30f,0.18f,0.16f),col);
-        box_mesh(v3(p.x,p.y-PORTAL_H-0.09f,z),v3(PORTAL_W*2+0.30f,0.18f,0.16f),col);
-        box_mesh(v3(p.x-PORTAL_W-0.09f,p.y,z),v3(0.18f,PORTAL_H*2,0.16f),col);
-        box_mesh(v3(p.x+PORTAL_W+0.09f,p.y,z),v3(0.18f,PORTAL_H*2,0.16f),col);
-        quad(v3(p.x-PORTAL_W,p.y-PORTAL_H,z-0.025f),v3(p.x+PORTAL_W,p.y-PORTAL_H,z-0.025f),v3(p.x+PORTAL_W,p.y+PORTAL_H,z-0.025f),v3(p.x-PORTAL_W,p.y+PORTAL_H,z-0.025f),(u8)(col==8?23:22));
+static void background(void){
+    int x,y;fill(1);
+    for(y=0;y<H;y+=8)rect(0,y,W,1,2);
+    for(x=0;x<W;x+=12)rect(x,0,1,H,2);
+    rect(1,1,118,78,3);rect(3,3,114,74,1);outline(2,2,116,76,10);
+    for(x=7;x<120;x+=18){
+        put(x,7,4);put(x+1,7,4);put(x,8,4);put(x+1,8,4);
+        put(x,71,4);put(x+1,71,4);put(x,72,4);put(x+1,72,4);
     }
 }
-static void add_panel(float x,float z,int side,u8 col){
-    if(side==0){
-        box_mesh(v3(x,1.75f,z),v3(1.95f,2.95f,0.12f),17);
-        box_mesh(v3(x,1.75f,z-0.075f),v3(1.62f,2.62f,0.05f),col);
-        box_mesh(v3(x,0.22f,z-0.11f),v3(0.52f,0.08f,0.05f),12);
-    }else{
-        box_mesh(v3(x,1.75f,z),v3(0.12f,2.95f,1.95f),17);
-        box_mesh(v3(x-0.075f,1.75f,z),v3(0.05f,2.62f,1.62f),col);
-        box_mesh(v3(x-0.11f,0.22f,z),v3(0.05f,0.08f,0.52f),12);
-    }
-}
-static void add_turret(float x,float z,float turn){
-    box_mesh(v3(x,0.28f,z),v3(0.78f,0.18f,0.78f),18);
-    box_mesh(v3(x,0.78f,z),v3(0.20f,0.85f,0.20f),19);
-    octa(v3(x,1.55f,z),0.48f,18);
-    box_mesh(v3(x+sn(turn)*0.26f,1.58f,z+cs(turn)*0.26f),v3(0.22f,0.18f,0.22f),20);
-    octa(v3(x+sn(turn)*0.37f,1.59f,z+cs(turn)*0.37f),0.12f,10);
-    box_mesh(v3(x-0.42f,0.30f,z),v3(0.16f,0.55f,0.16f),18);
-    box_mesh(v3(x+0.42f,0.30f,z),v3(0.16f,0.55f,0.16f),18);
-}
-static void add_hazard(float x,float z){
-    if(hazardCount<12){hazards[hazardCount].x=x;hazards[hazardCount].z=z;hazardCount++;}
-    box_mesh(v3(x,0.035f,z),v3(0.92f,0.07f,0.92f),20);
-    box_mesh(v3(x,0.08f,z),v3(0.66f,0.025f,0.66f),10);
-}
-static void add_grid(void){
-    int i;for(i=-4;i<=4;i+=2){
-        quad(v3((float)i-0.012f,0.012f,-5.7f),v3((float)i+0.012f,0.012f,-5.7f),v3((float)i+0.012f,0.012f,5.7f),v3((float)i-0.012f,0.012f,5.7f),16);
-        quad(v3(-5.7f,0.012f,(float)i-0.012f),v3(5.7f,0.012f,(float)i-0.012f),v3(5.7f,0.012f,(float)i+0.012f),v3(-5.7f,0.012f,(float)i+0.012f),16);
-    }
-}
-static void add_local_box(float lx,float ly,float lz,float sx,float sy0,float sz,u8 col){
-    float c=cy(),s=sy();
-    V3 p=v3(px+c*lx+s*lz,py+ly,pz-s*lx+c*lz);
-    box_mesh(p,v3(sx,sy0,sz),col);
-}
-static void add_cube_model(void){
-    float bob=cubeHeld?0.04f*sn((float)tickCount*0.12f):0.0f;
-    box_mesh(v3(cubeX,0.42f+bob,cubeZ),v3(0.64f,0.64f,0.64f),24);
-    octa(v3(cubeX,0.42f+bob,cubeZ),0.12f,7);
-}
-static void add_player_device(void){
-    add_local_box(0.43f,-0.46f,0.77f,0.28f,0.22f,0.60f,18);
-    add_local_box(0.43f,-0.33f,0.93f,0.35f,0.10f,0.32f,19);
-    add_local_box(0.43f,-0.46f,1.08f,0.18f,0.15f,0.18f,8);
-    add_local_box(0.43f,-0.46f,0.60f,0.12f,0.18f,0.15f,10);
-}
-static void build_world(void){
-    int i;triCount=0;blockCount=0;hazardCount=0;
-    box_mesh(v3(0,-0.18f,0),v3(12.0f,0.36f,12.0f),3);
-    box_mesh(v3(0,4.15f,0),v3(12.0f,0.30f,12.0f),4);
-    box_mesh(v3(-5.92f,2.05f,0),v3(0.30f,4.0f,12.0f),5);
-    box_mesh(v3(5.92f,2.05f,0),v3(0.30f,4.0f,12.0f),5);
-    box_mesh(v3(0,2.05f,-5.92f),v3(12.0f,4.0f,0.30f),5);
-    box_mesh(v3(-3.55f,2.05f,5.92f),v3(4.9f,4.0f,0.30f),5);
-    box_mesh(v3(3.55f,2.05f,5.92f),v3(4.9f,4.0f,0.30f),5);
-    box_mesh(v3(0,3.55f,5.92f),v3(2.2f,1.0f,0.30f),5);
-    if(!doorOpen)box_mesh(v3(0,2.05f,5.72f),v3(1.95f,2.95f,0.16f),21);
-    add_grid();
-    add_panel(-2.55f,5.72f,0,12);
-    add_panel(5.72f,2.45f,1,12);
-    for(i=-4;i<=4;i+=4){
-        box_mesh(v3((float)i,3.95f,-5.55f),v3(0.10f,0.18f,0.50f),14);
-        box_mesh(v3((float)i,3.95f,0.0f),v3(0.08f,0.12f,0.80f),14);
-        box_mesh(v3(-5.70f,2.15f,(float)i),v3(0.10f,3.6f,0.12f),14);
-    }
-    box_mesh(v3(0,3.90f,0),v3(1.7f,0.10f,1.7f),18);
-    box_mesh(v3(0,3.82f,0),v3(1.2f,0.06f,1.2f),7);
+static void sparkle(int x,int y,u8 c){put(x,y,c);put(x-1,y,c);put(x+1,y,c);put(x,y-1,c);put(x,y+1,c);}
 
-    if(stage==0){
-        add_block(0.0f,2.1f,1.1f,0.9f,1.6f,17);
-        add_block(-1.6f,3.6f,0.7f,0.7f,0.8f,16);
-    }else if(stage==1){
-        add_block(-0.9f,1.4f,1.6f,1.0f,2.0f,17);
-        add_block(1.6f,2.9f,1.0f,1.0f,1.2f,16);
-        add_block(0.2f,-2.2f,1.0f,1.0f,1.5f,17);
-    }else if(stage==2){
-        add_block(-1.7f,0.5f,0.8f,3.5f,2.8f,17);
-        add_block(1.5f,2.8f,0.9f,2.4f,1.6f,16);
-        add_block(0.0f,-3.0f,2.0f,0.8f,1.0f,18);
-    }else if(stage==3){
-        add_block(-1.8f,2.5f,0.8f,2.1f,1.0f,18);
-        add_block(1.5f,-1.6f,0.8f,0.8f,2.6f,17);
-        add_block(0.0f,4.0f,2.8f,0.7f,1.1f,16);
-    }else if(stage==4){
-        add_block(-1.8f,1.0f,0.9f,3.0f,1.7f,17);
-        add_block(0.2f,3.0f,2.2f,0.8f,2.5f,18);
-        add_block(2.5f,-1.4f,0.8f,0.8f,1.1f,16);
-        add_hazard(-0.7f,4.4f);add_hazard(0.3f,4.4f);
-    }else if(stage==5){
-        add_block(-1.8f,2.0f,0.8f,2.4f,1.8f,17);
-        add_block(1.4f,-2.3f,0.8f,2.4f,1.8f,17);
-        add_turret(2.9f,0.6f,0.0f);add_turret(-2.8f,-2.6f,1.2f);
-        add_hazard(0.0f,4.2f);
-    }else if(stage==6){
-        add_block(-2.4f,0.5f,1.0f,3.5f,2.3f,17);
-        add_block(0.0f,-2.5f,3.5f,0.65f,1.2f,16);
-        add_block(2.0f,2.7f,0.8f,2.3f,2.8f,18);
-        add_turret(0.0f,3.7f,0.0f);
-    }else if(stage==7){
-        add_block(-2.5f,1.3f,0.8f,2.8f,2.1f,17);
-        add_block(0.0f,2.9f,0.8f,2.8f,2.1f,17);
-        add_block(2.5f,-1.4f,0.8f,2.8f,2.1f,17);
-        add_hazard(-0.5f,-3.3f);add_hazard(0.5f,-3.3f);
-    }else if(stage==8){
-        add_block(-2.6f,0.7f,1.1f,1.1f,3.0f,18);
-        add_block(0.0f,1.0f,1.1f,1.1f,3.0f,18);
-        add_block(2.6f,0.7f,1.1f,1.1f,3.0f,18);
-        add_turret(0.0f,-3.0f,0.0f);
-        add_hazard(-2.0f,3.2f);add_hazard(2.0f,3.2f);
-    }else if(stage==9){
-        add_block(-2.0f,0.0f,1.2f,4.0f,2.0f,17);
-        add_block(2.0f,0.0f,1.2f,4.0f,2.0f,17);
-        add_block(0.0f,-3.5f,3.0f,0.8f,3.0f,18);
-        add_turret(0.0f,2.6f,0.0f);
-    }else if(stage==10){
-        add_block(-2.5f,0.0f,1.0f,4.5f,2.6f,18);
-        add_block(2.5f,0.0f,1.0f,4.5f,2.6f,18);
-        add_block(0.0f,3.0f,3.0f,0.8f,2.5f,17);
-        add_turret(-2.9f,3.4f,0.0f);add_turret(2.9f,3.4f,0.0f);
-        add_hazard(0.0f,4.6f);
-    }else{
-        box_mesh(v3(0,0.5f,-2.6f),v3(2.8f,0.5f,2.8f),18);
-        box_mesh(v3(0,1.6f,-2.6f),v3(1.8f,1.6f,1.8f),17);
-        octa(v3(0,2.65f,-2.6f),0.92f,10);octa(v3(0,2.65f,-2.6f),0.52f,7);
-        add_turret(-3.0f,1.2f,0.0f);add_turret(3.0f,1.2f,0.0f);
-        add_hazard(-1.4f,2.8f);add_hazard(1.4f,2.8f);
+static void draw_suit(int suit,int x,int y,u8 c,int scale){
+    static const u8 bits[4][5]={
+        {10,31,31,14,4},{4,14,31,14,4},{4,14,31,4,14},{14,31,31,14,4}
+    };
+    int r,k;if(scale<1)scale=1;
+    for(r=0;r<5;r++)for(k=0;k<5;k++)if(bits[suit&3][r]&(1<<(4-k)))rect(x+k*scale,y+r*scale,scale,scale,c);
+}
+static char rank_char(int rank){
+    if(rank==14)return 'A';if(rank==13)return 'K';if(rank==12)return 'Q';if(rank==11)return 'J';if(rank==10)return 'T';
+    return (char)('0'+rank);
+}
+static void draw_face_art(int x,int y,int rank,u8 ink,u8 accent){
+    int r,k,fi=rank==11?0:(rank==12?1:2);
+    for(r=0;r<10;r++)for(k=0;k<8;k++)if(FACE_ART[fi][r]&(1<<(7-k))){
+        put(x+k,y+r,((r+k)&3)==0?accent:ink);
     }
-    plateX=3.85f;plateZ=4.45f;
-    box_mesh(v3(plateX,0.07f,plateZ),v3(1.1f,0.12f,1.1f),doorOpen?12:25);
-    box_mesh(v3(plateX,0.14f,plateZ),v3(0.72f,0.04f,0.72f),doorOpen?7:10);
-    cubeX=-3.65f;cubeZ=0.1f;cubeHeld=0;cubeVX=cubeVZ=0;
-    portals[0].active=portals[1].active=0;
-    portals[0].x=-2.55f;portals[0].y=1.8f;portals[0].z=5.59f;portals[0].nx=0;portals[0].nz=-1;
-    portals[1].x=5.59f;portals[1].y=1.8f;portals[1].z=2.45f;portals[1].nx=-1;portals[1].nz=0;
-    px=0.0f;pz=-0.6f;py=1.58f;yaw=0.0f;pitch=0.0f;vx=vz=vy=0;
-    playerHP=3;flashTimer=0;statusLine="FIND THE CUBE";
-    staticTriCount=triCount;
 }
-static void begin_stage(int n){stage=(u8)n;doorOpen=0;build_world();dialogPage=0;dialogTimer=0;gameState=ST_DIALOG;tone(640,5);}
-static int blocked(float x,float z){
-    int i;
-    if(x<-5.58f||x>5.58f||z<-5.58f)return 1;
-    if(z>5.58f&&(!doorOpen||af(x)>0.92f))return 1;
-    for(i=0;i<blockCount;i++)if(af(x-blocks[i].x)<blocks[i].hx&&af(z-blocks[i].z)<blocks[i].hz)return 1;
-    return 0;
-}
-static void respawn(void){px=0;pz=-0.6f;py=1.58f;vx=vz=vy=0;playerHP=3;statusLine="CHAMBER RESET";tone(130,8);}
-static int ray_panel(Portal p,float* hitU){
-    float fx=sn(yaw)*cs(pitch),fz=cs(yaw)*cs(pitch),fy=sn(pitch);
-    float denom=fx*p.nx+fz*p.nz,t,ix,iz,iy,tx,tz;
-    if(af(denom)<0.0001f)return 0;
-    t=((p.x-px)*p.nx+(p.z-pz)*p.nz)/denom;
-    if(t<0.1f||t>14.0f)return 0;
-    ix=px+fx*t;iz=pz+fz*t;iy=py+fy*t;tx=p.nz;tz=-p.nx;
-    *hitU=(ix-p.x)*tx+(iz-p.z)*tz;
-    return af(*hitU)<1.08f&&iy>p.y-1.22f&&iy<p.y+1.22f;
-}
-static void fire_portal(int which){
-    float u=0;Portal target=portals[which];
-    if(ray_panel(target,&u)){
-        target.active=1;target.x+=target.nx*0.02f;target.z+=target.nz*0.02f;
-        portals[which]=target;statusLine=which==0?"BLUE LINK ESTABLISHED":"AMBER LINK ESTABLISHED";
-        tone(which==0?740:510,5);
-    }else{statusLine="AIM AT THE MATCHING PANEL";tone(170,2);}
-}
-static int portal_cross(float ox,float oz,float nx,float nz){
-    int i;
-    for(i=0;i<2;i++){
-        Portal a=portals[i],b=portals[1-i];
-        float atx=a.nz,atz=-a.nx,btx=b.nz,btz=-b.nx;
-        float d0=(ox-a.x)*a.nx+(oz-a.z)*a.nz;
-        float d1=(nx-a.x)*a.nx+(nz-a.z)*a.nz;
-        float u=(nx-a.x)*atx+(nz-a.z)*atz;
-        float vn,vt,fn,ft,fx,fz;
-        if(!a.active||!b.active||d0<PLAYER_R+0.04f||d1>PLAYER_R)continue;
-        if(af(u)>PORTAL_W-0.12f||py<a.y-PORTAL_H+0.2f||py>a.y+PORTAL_H-0.2f)continue;
-        vn=vx*a.nx+vz*a.nz;vt=vx*atx+vz*atz;
-        vx=-btx*vt-b.nx*vn;vz=-btz*vt-b.nz*vn;
-        fn=sn(yaw)*a.nx+cs(yaw)*a.nz;ft=sn(yaw)*atx+cs(yaw)*atz;
-        fx=-btx*ft-b.nx*fn;fz=-btz*ft-b.nz*fn;
-        px=b.x-btx*u+b.nx*(PLAYER_R+0.08f);
-        pz=b.z-btz*u+b.nz*(PLAYER_R+0.08f);
-        {int q,best=0;float bd=-10.0f;for(q=0;q<256;q++){float d=sn((float)q*PI2/256.0f)*fx+cs((float)q*PI2/256.0f)*fz;if(d>bd){bd=d;best=q;}}yaw=(float)best*PI2/256.0f;}
-        tone(980,4);return 1;
-    }
-    return 0;
-}
-static void rebuild_room_keep_state(void){
-    float sx=px,sz=pz,sy0=py,sa=yaw,sp=pitch,svx=vx,svz=vz,svy=vy;
-    float scx=cubeX,scz=cubeZ,scvx=cubeVX,scvz=cubeVZ;
-    u8 held=cubeHeld,hp=playerHP,fl=flashTimer;
-    Portal p0=portals[0],p1=portals[1];
-    build_world();
-    px=sx;pz=sz;py=sy0;yaw=sa;pitch=sp;vx=svx;vz=svz;vy=svy;
-    cubeX=scx;cubeZ=scz;cubeVX=scvx;cubeVZ=scvz;cubeHeld=held;
-    playerHP=hp;flashTimer=fl;portals[0]=p0;portals[1]=p1;
-}
-static void update_cube(void){
-    if(cubeHeld){cubeX=px+sn(yaw)*0.72f;cubeZ=pz+cs(yaw)*0.72f;cubeVX=cubeVZ=0;}
+static void draw_card(const Card*c,int x,int baseY,int selected,int focus){
+    int y=baseY,i,rank=c->rank,suit=c->suit,ink=(suit==0||suit==1)?9:15;
+    if(animationsOn&&c->age<7)y+=(7-c->age)*2;
+    if(selected)y-=5;
+    rect(x,y,12,25,focus?10:5);rect(x+1,y+1,10,23,7);rect(x+2,y+2,8,21,6);
+    rect(x+2,y+2,8,1,7);rect(x+2,y+22,8,1,7);
+    text(x+2,y+3,(char[]){rank_char(rank),0},ink);
+    draw_suit(suit,x+7,y+3,ink,1);
+    if(rank>=11)draw_face_art(x+2,y+9,rank,ink,10);
     else{
-        float nx=cubeX+cubeVX,nz=cubeZ+cubeVZ;
-        cubeVX*=0.90f;cubeVZ*=0.90f;
-        if(!blocked(nx,nz)){cubeX=nx;cubeZ=nz;}else{cubeVX=0;cubeVZ=0;}
-        if(af(cubeX-px)<0.45f&&af(cubeZ-pz)<0.45f){cubeVX+=vx*0.38f;cubeVZ+=vz*0.38f;}
-    }
-    if(!doorOpen&&af(cubeX-plateX)<0.56f&&af(cubeZ-plateZ)<0.56f){
-        doorOpen=1;statusLine="PRESSURE PLATE ACTIVE - EXIT OPEN";tone(900,8);tone(1200,8);
-        rebuild_room_keep_state();
-    }
-}
-static void damage_tick(void){
-    int i;
-    if(assistMode)return;
-    for(i=0;i<hazardCount;i++)if(af(px-hazards[i].x)<0.48f&&af(pz-hazards[i].z)<0.48f){respawn();return;}
-    if(stage>=5&&stage!=7&&stage!=8&&(tickCount%110)==0){
-        float dx=px-sentinelX,dz=pz-sentinelZ;
-        if(dx*dx+dz*dz<12.0f){if(playerHP>0)playerHP--;flashTimer=14;tone(200,3);if(playerHP==0)respawn();}
-    }
-}
-static void update_game(u16 k,u16 just){
-    float ax=0,az=0,fx=sn(yaw),fz=cs(yaw),ox=px,oz=pz,nx,nz;
-    float phase=(float)(tickCount&255u)*PI2/256.0f;
-    sentinelX=(stage==11?0.0f:2.9f)+sn(phase)*0.85f;
-    sentinelZ=(stage==11?-2.6f:0.6f)+cs(phase)*0.85f;
-    if(just&KSTART){gameState=ST_PAUSE;return;}
-    if(just&KA)fire_portal(0);
-    if(just&KB)fire_portal(1);
-    if(k&KLEFT)yaw-=0.035f;
-    if(k&KRIGHT)yaw+=0.035f;
-    if(k&KUP){ax+=fx*0.0072f;az+=fz*0.0072f;}
-    if(k&KDOWN){ax-=fx*0.0048f;az-=fz*0.0048f;}
-    if(k&KL){ax+=fz*0.0054f;az-=fx*0.0054f;}
-    if(k&KR){ax-=fz*0.0054f;az+=fx*0.0054f;}
-    vx=vx*0.91f+ax;vz=vz*0.91f+az;nx=px+vx;nz=pz+vz;
-    if(!portal_cross(ox,oz,nx,nz)){if(!blocked(nx,pz))px=nx;else vx=0;if(!blocked(px,nz))pz=nz;else vz=0;}
-    if(just&KSEL){
-        float dx=cubeX-px,dz=cubeZ-pz;
-        if(cubeHeld){cubeHeld=0;cubeVX=vx*0.4f;cubeVZ=vz*0.4f;statusLine="CUBE RELEASED";tone(380,3);}
-        else if(dx*dx+dz*dz<2.4f){cubeHeld=1;statusLine="CUBE ACQUIRED";tone(720,4);}
-        else statusLine="MOVE CLOSER TO THE CUBE";
-    }
-    update_cube();damage_tick();
-    if(doorOpen&&pz>5.48f&&af(px)<0.95f){gameState=ST_DIALOG;dialogPage=1;dialogTimer=0;statusLine="CHAMBER COMPLETE";tone(1100,10);}
-    if(flashTimer)flashTimer--;
-}
-
-static void prepare_camera(void){cameraSY=sn(yaw);cameraCY=cs(yaw);cameraSP=sn(pitch);cameraCP=cs(pitch);}
-static V3 camera_point(V3 p){
-    float dx=p.x-px,dz=p.z-pz;
-    float right=dx*cameraCY-dz*cameraSY,forward=dx*cameraSY+dz*cameraCY;
-    float up=(p.y-py)*cameraCP-forward*cameraSP;
-    float dep=forward*cameraCP+(p.y-py)*cameraSP;
-    return v3(right,up,dep);
-}
-typedef struct {float x,y,z;} SV;
-static SV project(V3 p){SV s;float invz=1.0f/p.z;s.x=40.0f+p.x*43.0f*invz;s.y=30.0f-p.y*48.0f*invz;s.z=invz;return s;}
-static int edge_fixed(int ax,int ay,int bx,int by,int x,int y){
-    return (x-ax)*(by-ay)-(y-ay)*(bx-ax);
-}
-static void raster_tri(V3 wa,V3 wb,V3 wc,u8 color,u8 cull){
-    V3 ca=camera_point(wa),cb=camera_point(wb),cc=camera_point(wc);
-    SV a,b,c,t;
-    int ax,ay,bx,by,cx,cy,area,x0,x1,y0,y1,x,y;
-    int e0row,e1row,e2row,e0,e1,e2,gx,gy,izrow;
-    float fgx,fgy,start;
-    if(ca.z<0.18f||cb.z<0.18f||cc.z<0.18f)return;
-    if(cull){
-        float ux=cb.x-ca.x,uy=cb.y-ca.y,uz=cb.z-ca.z;
-        float vx0=cc.x-ca.x,vy0=cc.y-ca.y,vz0=cc.z-ca.z;
-        float nx=uy*vz0-uz*vy0,ny=uz*vx0-ux*vz0,nz=ux*vy0-uy*vx0;
-        float facing=nx*(-ca.x-cb.x-cc.x)+ny*(-ca.y-cb.y-cc.y)+nz*(-ca.z-cb.z-cc.z);
-        if(facing<=0.0f)return;
-    }
-    a=project(ca);b=project(cb);c=project(cc);
-    a.x=mx(-W*2.0f,mn(W*3.0f,a.x));a.y=mx(-H*2.0f,mn(H*3.0f,a.y));
-    b.x=mx(-W*2.0f,mn(W*3.0f,b.x));b.y=mx(-H*2.0f,mn(H*3.0f,b.y));
-    c.x=mx(-W*2.0f,mn(W*3.0f,c.x));c.y=mx(-H*2.0f,mn(H*3.0f,c.y));
-    a.x*=16.0f;a.y*=16.0f;b.x*=16.0f;b.y*=16.0f;c.x*=16.0f;c.y*=16.0f;
-    ax=(int)a.x;ay=(int)a.y;bx=(int)b.x;by=(int)b.y;cx=(int)c.x;cy=(int)c.y;
-    a.z=mx(1.0f,mn(65535.0f,8192.0f*a.z));
-    b.z=mx(1.0f,mn(65535.0f,8192.0f*b.z));
-    c.z=mx(1.0f,mn(65535.0f,8192.0f*c.z));
-    area=edge_fixed(ax,ay,bx,by,cx,cy);
-    if(area<0){
-        t=b;b=c;c=t;
-        {int q=bx;bx=cx;cx=q;q=by;by=cy;cy=q;}
-        area=-area;
-    }
-    if(area<32)return;
-    x0=ax;if(bx<x0)x0=bx;if(cx<x0)x0=cx;
-    x1=ax;if(bx>x1)x1=bx;if(cx>x1)x1=cx;
-    y0=ay;if(by<y0)y0=by;if(cy<y0)y0=cy;
-    y1=ay;if(by>y1)y1=by;if(cy>y1)y1=cy;
-    x0>>=4;x1>>=4;y0>>=4;y1>>=4;
-    if(x0<0)x0=0;if(y0<0)y0=0;
-    if(x1>=W)x1=W-1;if(y1>=H)y1=H-1;
-    if(x0>x1||y0>y1)return;
-
-    fgx=-(((b.z-a.z)*(float)(cy-ay)-(c.z-a.z)*(float)(by-ay))*16.0f)/(float)area;
-    fgy=-(((float)(bx-ax)*(c.z-a.z)-(float)(cx-ax)*(b.z-a.z))*16.0f)/(float)area;
-    fgx*=256.0f;fgy*=256.0f;
-    if(fgx>2000000.0f)fgx=2000000.0f;
-    if(fgx< -2000000.0f)fgx= -2000000.0f;
-    if(fgy>2000000.0f)fgy=2000000.0f;
-    if(fgy< -2000000.0f)fgy= -2000000.0f;
-    gx=(int)fgx;gy=(int)fgy;
-    start=a.z*256.0f+(float)gx*(x0+0.5f-(float)ax/16.0f)
-                       +(float)gy*(y0+0.5f-(float)ay/16.0f);
-    izrow=(int)start;
-    e0row=edge_fixed(bx,by,cx,cy,x0*16+8,y0*16+8);
-    e1row=edge_fixed(cx,cy,ax,ay,x0*16+8,y0*16+8);
-    e2row=edge_fixed(ax,ay,bx,by,x0*16+8,y0*16+8);
-    for(y=y0;y<=y1;y++){
-        int idx=y*W+x0,iz=izrow;
-        e0=e0row;e1=e1row;e2=e2row;
-        for(x=x0;x<=x1;x++,idx++){
-            if(e0>=0&&e1>=0&&e2>=0&&iz>0){
-                int zi=iz>>8;
-                if(zi>65535)zi=65535;
-                if(zi>depthBuffer[idx]){depthBuffer[idx]=(u16)zi;pixels[idx]=color;}
-            }
-            e0+=16*(cy-by);e1+=16*(ay-cy);e2+=16*(by-ay);
-            iz+=gx;
+        int pipCount=rank;
+        if(pipCount>10)pipCount=10;
+        for(i=0;i<pipCount;i++){
+            int px=x+3+(i>=5?4:0),py=y+9+(i%5)*2;
+            put(px,py,ink);put(px+1,py,ink);
         }
-        e0row-=16*(cx-bx);e1row-=16*(ax-cx);e2row-=16*(bx-ax);
-        izrow+=gy;
+    }
+    text(x+7,y+19,(char[]){rank_char(rank),0},ink);
+    if(selected){outline(x,y,12,25,10);put(x+5,y+1,11);}
+}
+static void draw_mini_card(const Card*c,int x,int y){
+    int ink=(c->suit==0||c->suit==1)?9:15;
+    rect(x,y,9,16,5);rect(x+1,y+1,7,14,7);
+    text(x+2,y+2,(char[]){rank_char(c->rank),0},ink);
+    draw_suit(c->suit,x+2,y+8,ink,1);
+}
+static void draw_joker_sprite(int id,int x,int y,int size,u8 accent){
+    int r,k;u16 row;int step=size/12;if(step<1)step=1;
+    for(r=0;r<12;r++){
+        row=JOKER_SPRITES[id%12][r];
+        for(k=0;k<12;k++)if(row&(1u<<(11-k)))rect(x+k*step,y+r*step,step,step,((r+k)%5==0)?11:accent);
     }
 }
-static void render_triangles(void){
-    int i;prepare_camera();memset(depthBuffer,0,sizeof(depthBuffer));fill(1);
-    for(i=0;i<H;i++){int x;u8 c=i<34?(u8)(i<18?1:2):(u8)(i>61?3:4);for(x=0;x<W;x++)pixels[i*W+x]=c;}
-    for(i=0;i<triCount;i++)raster_tri(tris[i].a,tris[i].b,tris[i].c,tris[i].color,tris[i].cull);
+static void draw_joker_badge(int id,int x,int y,int size,int active){
+    rect(x,y,size,size,active?10:5);rect(x+1,y+1,size-2,size-2,1);
+    draw_joker_sprite(id,x+2,y+2,size-4,active?12:23);
 }
-static void add_dynamic_models(void){
-    float ex,ez;
-    triCount=staticTriCount;
-    add_cube_model();add_portal_frame(portals[0],8);add_portal_frame(portals[1],10);
-    if(stage>=5&&stage!=7&&stage!=8){
-        ex=sentinelX;ez=sentinelZ;
-        box_mesh(v3(ex,0.3f,ez),v3(0.95f,0.25f,0.95f),18);
-        octa(v3(ex,1.3f,ez),0.58f,18);octa(v3(ex,1.38f,ez+0.30f),0.13f,10);
-        if((tickCount%80)<30)box_mesh(v3((ex+px)*0.5f,1.25f,(ez+pz)*0.5f),v3(0.045f,0.045f,mn(5.0f,af(pz-ez)+af(px-ex))),20);
+static int joker_owned(int id){int i;for(i=0;i<jokerCount;i++)if(jokerIds[i]==id)return 1;return 0;}
+
+static void add_discard(Card c){if(discardCount<DECK_SIZE)discardPile[discardCount++]=c;}
+static void shuffle_cards(Card*c,int n){int i;for(i=n-1;i>0;i--){int j=rand_range(i+1);Card t=c[i];c[i]=c[j];c[j]=t;}}
+static void make_deck(void){
+    int s,r,k=0;for(s=0;s<4;s++)for(r=2;r<=14;r++){deck[k].rank=(u8)r;deck[k].suit=(u8)s;deck[k].selected=0;deck[k].age=0;k++;}
+    shuffle_cards(deck,DECK_SIZE);deckPos=0;discardCount=0;handCount=0;
+}
+static void sort_hand(void){
+    int i,j;if(!sortOn)return;
+    for(i=1;i<handCount;i++){Card c=hand[i];j=i-1;while(j>=0&&(hand[j].rank>c.rank||(hand[j].rank==c.rank&&hand[j].suit>c.suit))){hand[j+1]=hand[j];j--;}hand[j+1]=c;}
+}
+static void draw_one(void){
+    if(deckPos>=DECK_SIZE&&discardCount>0){
+        int i;for(i=0;i<discardCount;i++)deck[i]=discardPile[i];
+        shuffle_cards(deck,discardCount);deckPos=0;discardCount=0;
     }
-    if(stage==11){octa(v3(0,2.65f,-2.6f),0.98f,(u8)((tickCount/8)%2?10:7));}
-    add_player_device();
+    if(deckPos<DECK_SIZE&&handCount<HAND_MAX){
+        hand[handCount]=deck[deckPos++];hand[handCount].selected=0;hand[handCount].age=0;handCount++;
+    }
 }
-static void update_objective(void){
-    float dx,dz,side;
-    if(!portals[0].active){
-        dx=portals[0].x-px;dz=portals[0].z-pz;side=dx*cy()-dz*sy();
-        objectiveLine=side>0.35f?"A BLUE PANEL - TURN RIGHT":(side< -0.35f?"A BLUE PANEL - TURN LEFT":"A BLUE PANEL - LOOK UP");
-    }else if(!portals[1].active){
-        dx=portals[1].x-px;dz=portals[1].z-pz;side=dx*cy()-dz*sy();
-        objectiveLine=side>0.35f?"B AMBER PANEL - TURN RIGHT":(side< -0.35f?"B AMBER PANEL - TURN LEFT":"B AMBER PANEL - LOOK UP");
-    }else if(doorOpen)objectiveLine="EXIT THROUGH OPEN DOOR";
-    else if(cubeHeld)objectiveLine="CARRY CUBE TO GREEN PLATE";
-    else objectiveLine="SELECT NEAR CUBE - MOVE TO PLATE";
+static void fill_hand(void){while(handCount<HAND_MAX)draw_one();sort_hand();if(focusCard>=handCount)focusCard=handCount?handCount-1:0;}
+static int selected_count(void){int i,n=0;for(i=0;i<handCount;i++)if(hand[i].selected)n++;return n;}
+static void remove_selected(void){
+    int i,n=0;for(i=0;i<handCount;i++){if(hand[i].selected)add_discard(hand[i]);else hand[n++]=hand[i];}
+    handCount=n;fill_hand();
 }
-static void hud(void){
-    float bu=0,au=0;
-    int blueAim=!portals[0].active&&ray_panel(portals[0],&bu);
-    int amberAim=!portals[1].active&&ray_panel(portals[1],&au);
-    rect(0,0,120,9,15);text(2,2,stageNames[stage],7);
-    text(2,11,"ECHO",23);
-    rect(23,12,3,3,playerHP>=1?10:15);
-    rect(28,12,3,3,playerHP>=2?10:15);
-    rect(33,12,3,3,playerHP>=3?10:15);
-    rect(91,11,5,3,portals[0].active?8:6);
-    rect(98,11,5,3,portals[1].active?10:6);
-    if(assistMode)text(78,2,"ASSIST",12);
-    text(2,61,objectiveLine,14);
-    rect(0,71,120,9,15);text(2,73,statusLine,7);
-    {u8 cross=blueAim?9:(amberAim?10:7);put(58,39,cross);put(60,39,cross);put(59,38,cross);put(59,40,cross);}
-    if(flashTimer){rect(0,0,120,1,10);rect(0,79,120,1,10);}
+static void clear_selection(void){int i;for(i=0;i<handCount;i++)hand[i].selected=0;}
+static int joker_count_id(int id){int i,n=0;for(i=0;i<jokerCount;i++)if(jokerIds[i]==id)n++;return n;}
+
+static void start_blind(void){
+    int i,extraHands= joker_count_id(5),extraDiscards=joker_count_id(10);
+    make_deck();roundScore=0;handsLeft=(u8)(4+extraHands);discardsLeft=(u8)(3+extraDiscards);
+    if(blind==2){
+        bossType=(u8)((ante+1)%4);
+        if(bossType==0&&handsLeft>1)handsLeft--;
+        if(bossType==1&&discardsLeft>0)discardsLeft--;
+    }else bossType=0;
+    targetScore=TARGETS[ante-1][blind];
+    if(blind==2&&bossType==3)targetScore=(targetScore*5UL)/4UL;
+    if(blind==1)targetScore=(targetScore*1UL);
+    fill_hand();dealTicks=0;scoreTimer=0;state=ST_HAND;
+    statusLine[0]=0;
+    tone(520+blind*140,4);
 }
-static void draw_game(void){add_dynamic_models();render_triangles();update_objective();hud();}
+static void start_run(void){
+    ante=1;blind=0;money=4;jokerCount=0;memzero(jokerIds,sizeof(jokerIds));
+    memzero(handLevel,sizeof(handLevel));runBestScore=0;focusCard=0;
+    rngState^=(u32)REG_VCOUNT+(ticks*7919UL);start_blind();
+}
+static void generate_shop(void){
+    int i,id;for(i=0;i<3;i++){
+        int attempts=0;do{id=rand_range(12);attempts++;}while(attempts<20&&(joker_owned(id)|| (i>0&&shopOffers[0]==id) || (i>1&&shopOffers[1]==id)));
+        shopOffers[i]=id;
+    }
+    shopFocus=0;state=ST_SHOP;
+}
+static void finish_blind(void){
+    u32 reward=3UL+(u32)handsLeft;
+    int i;for(i=0;i<jokerCount;i++)if(jokerIds[i]==6)reward++;
+    money+=reward;generate_shop();tone(1000,8);
+}
+static void advance_blind(void){
+    if(blind<2)blind++;
+    else{blind=0;ante++;if(ante>3){state=ST_WIN;tone(1200,12);return;}}
+    start_blind();
+}
+
+static int evaluate_hand(int *chosen,int *countOut,u32 *chipsOut,u32 *multOut){
+    int counts[15]={0},suits[4]={0},i,n=0,pairs=0,three=0,four=0,flush=0,straight=0,high=0;
+    int heartCount=0,rankSum=0,top=0,second=0,type=HIGH_CARD;
+    u32 chips,mult;
+    for(i=0;i<handCount;i++)if(hand[i].selected&&n<5){
+        int r=hand[i].rank;counts[r]++;suits[hand[i].suit]++;if(hand[i].suit==0)heartCount++;
+        rankSum+=(r>10?10:r);chosen[n++]=i;
+    }
+    if(n==0&&handCount){hand[focusCard].selected=1;chosen[n++]=focusCard;counts[hand[focusCard].rank]++;suits[hand[focusCard].suit]++;rankSum+=hand[focusCard].rank>10?10:hand[focusCard].rank;if(hand[focusCard].suit==0)heartCount++;}
+    for(i=2;i<=14;i++){
+        if(counts[i]==4)four=1;
+        if(counts[i]==3)three=1;
+        if(counts[i]==2){pairs++;if(i>top){second=top;top=i;}else if(i>second)second=i;}
+    }
+    if(n==5){for(i=0;i<4;i++)if(suits[i]==5)flush=1;}
+    if(n==5){
+        int unique=1,lo=15,hi=0;
+        for(i=2;i<=14;i++)if(counts[i]){if(counts[i]>1)unique=0;if(i<lo)lo=i;if(i>hi)hi=i;}
+        if(unique&&(hi-lo==4)) {straight=1;high=hi;}
+        if(unique&&counts[14]&&counts[2]&&counts[3]&&counts[4]&&counts[5]){straight=1;high=5;}
+    }
+    if(straight&&flush)type=(high==14)?ROYAL_FLUSH:STRAIGHT_FLUSH;
+    else if(four)type=FOUR_KIND;
+    else if(three&&pairs)type=FULL_HOUSE;
+    else if(flush)type=FLUSH;
+    else if(straight)type=STRAIGHT;
+    else if(three)type=THREE_KIND;
+    else if(pairs>=2)type=TWO_PAIR;
+    else if(pairs==1)type=ONE_PAIR;
+    else type=HIGH_CARD;
+
+    chips=(u32)BASE_CHIPS[type]+(u32)rankSum+(u32)(handLevel[type])*10UL;
+    mult=(u32)BASE_MULT[type]+(u32)handLevel[type];
+    for(i=0;i<jokerCount;i++){
+        switch(jokerIds[i]){
+            case 0: mult+=4;break;
+            case 1: chips+=30;break;
+            case 2: if(type==ONE_PAIR||type==TWO_PAIR||type==THREE_KIND||type==FULL_HOUSE||type==FOUR_KIND)mult+=8;break;
+            case 3: if(type==STRAIGHT||type==STRAIGHT_FLUSH||type==ROYAL_FLUSH)mult+=4;break;
+            case 4: mult+=(u32)heartCount*2UL;break;
+            case 7: if(heartCount)mult+=10;break;
+            case 8: chips+=(u32)n*10UL;break;
+            case 9: mult=(mult*3UL)/2UL;break;
+            case 11: chips+=50;mult+=2;break;
+            default: break;
+        }
+    }
+    if(type<HAND_TYPES&&handLevel[type]<9)handLevel[type]++;
+    if(mult>9999)mult=9999;if(chips>999999)chips=999999;
+    *countOut=n;*chipsOut=chips;*multOut=mult;return type;
+}
+static void play_hand(void){
+    int chosen[5],n=0,i;u32 chips=0,mult=1,score;
+    if(!handCount||handsLeft==0)return;
+    lastHandType=evaluate_hand(chosen,&n,&chips,&mult);
+    scoreCardCount=n;for(i=0;i<n;i++){scoreCards[i]=hand[chosen[i]];scoreCards[i].selected=0;}
+    lastSelectedCount=n;scoreChips=chips;lastMult=mult;score=chips*mult;
+    if(score>99999999UL)score=99999999UL;
+    lastScore=score;scoreShown=0;scoreTimer=0;roundScore+=score;
+    if(roundScore>99999999UL)roundScore=99999999UL;
+    if(roundScore>runBestScore)runBestScore=(int)min32(roundScore,2147483647UL);
+    handsLeft--;
+    if(blind==2&&bossType==2&&money>0)money--;
+    remove_selected();
+    state=ST_SCORE;
+    scoreSparkle=0;tone(700+(int)(mult*28),5);
+}
+static void discard_hand(void){
+    int n=selected_count();if(n==0||discardsLeft==0)return;
+    remove_selected();discardsLeft--;dealTicks=0;statusLine[0]=0;tone(260,3);
+}
+static void toggle_card(void){
+    int n;if(handCount==0)return;
+    if(hand[focusCard].selected){hand[focusCard].selected=0;return;}
+    n=selected_count();if(n>=5)return;
+    hand[focusCard].selected=1;tone(480,2);
+}
+static void move_focus(int dir){
+    if(handCount==0)return;
+    focusCard+=dir;if(focusCard<0)focusCard=handCount-1;if(focusCard>=handCount)focusCard=0;
+}
+static void toggle_sort(void){sortOn^=1;if(sortOn)sort_hand();tone(500,3);}
+
+static void draw_joker_row(int y){
+    int i;for(i=0;i<JOKER_MAX;i++){
+        int x=4+i*23;
+        if(i<jokerCount){draw_joker_badge(jokerIds[i],x,y,12,1);}
+        else{rect(x,y,12,12,4);outline(x,y,12,12,5);}
+    }
+}
+static void draw_header(void){
+    char b[20];int p=0;
+    rect(0,0,120,10,15);text(3,2,"ODD HAND",10);
+    text(46,2,"ANTE",6);number_text(63,2,ante,11);
+    text(78,2,blind==2?"BOSS":(blind==1?"BIG":"SMALL"),23);
+    text(101,2,"$ ",11);number_text(110,2,money,7);
+    (void)b;(void)p;
+}
+static void draw_progress(void){bar(4,21,112,4,roundScore,targetScore);}
+static void draw_hand_screen(void){
+    int i,sel;char nbuf[12];
+    background();draw_header();
+    text(4,13,"SCORE",7);number_text(26,13,roundScore,10);
+    text(72,13,"GOAL",7);number_text(90,13,targetScore,11);
+    draw_progress();
+    text(4,27,"HANDS",23);number_text(27,27,handsLeft,7);
+    text(43,27,"DISCARDS",23);number_text(78,27,discardsLeft,7);
+    sel=selected_count();text(93,27,"SEL",6);number_text(108,27,(u32)sel,10);
+    for(i=0;i<handCount;i++)draw_card(&hand[i],7+i*13,38,hand[i].selected,i==focusCard);
+    if(handCount==0)center_text(47,"NO CARDS LEFT",9);
+    text(4,65,"JOKERS",11);draw_joker_row(68);
+    rect(0,76,120,4,15);
+    text(2,77,"A PICK   B PLAY   L DISCARD   START PAUSE",7);
+    if(blind==2){
+        text(91,34,bossType==0?"-1 HAND":(bossType==1?"-1 DISCARD":(bossType==2?"TAX":"+25% GOAL")),9);
+    }
+    for(i=0;i<3;i++)if(animationsOn&&((ticks+i*7)%23)==0)sparkle(9+i*43,17,10);
+    if(statusLine[0])text(4,59,statusLine,10);
+    (void)nbuf;
+}
+static void draw_score_screen(void){
+    int i,x;
+    background();draw_header();
+    center_text(14,HAND_NAMES[lastHandType],11);
+    text(4,23,"CHIPS",6);number_text(28,23,scoreChips,7);
+    text(62,23,"MULT",6);number_text(83,23,lastMult,10);
+    rect(4,31,112,1,5);
+    center_text(35,"SCORE",23);
+    number_text(31,43,scoreShown,10);
+    bar(8,54,104,4,scoreShown,lastScore?lastScore:1);
+    for(i=0;i<scoreCardCount;i++){x=20+i*17;draw_mini_card(&scoreCards[i],x,61);}
+    if(animationsOn){
+        sparkle(12+(ticks*3)%95,41,11);
+        sparkle(106-(ticks*2)%90,49,10);
+    }
+    text(4,77,"HAND LEVEL UP   NEXT",7);
+}
+static void draw_offer(int i){
+    int id=shopOffers[i],x=4+i*39,selected=(i==shopFocus),price=JOKER_COST[id];
+    rect(x,20,34,39,selected?10:5);rect(x+1,21,32,37,1);
+    draw_joker_badge(id,x+10,24,14,selected);
+    text(x+4,41,"JOKER",6);
+    text(x+2,48,JOKER_NAMES[id],7);
+    text(x+4,54,"COST",6);number_text(x+21,54,(u32)price,11);
+}
+static void draw_shop(void){
+    int i;background();draw_header();
+    center_text(13,"THE SHOP",11);
+    text(4,16,"CHOOSE ONE - A TO BUY",7);
+    for(i=0;i<3;i++)draw_offer(i);
+    if(shopFocus>=0&&shopFocus<3){
+        int id=shopOffers[shopFocus];
+        center_text(62,JOKER_NAMES[id],10);
+        center_text(68,JOKER_DESC[id],23);
+    }
+    text(3,75,"L REROLL  B / START NEXT BLIND",7);
+}
 static void draw_title(void){
-    int i;fill(1);for(i=0;i<80;i++)rect(0,i,120,1,(u8)(i%8<4?1:2));
-    rect(10,10,100,52,15);rect(12,12,96,48,5);rect(17,17,86,37,1);
-    rect(21,22,8,27,8);rect(23,24,4,23,23);rect(91,22,8,27,10);rect(93,24,4,23,22);
-    text(38,22,"APERTURE",7);text(39,31,"ADVANCE",7);text(26,45,"A 3D PORTAL ADVENTURE",14);
-    text(22,65,"START - BEGIN TESTING",23);text(30,73,"GBA ORIGINAL STORY",7);
+    int i;fill(1);
+    for(i=0;i<80;i+=4)rect(0,i,120,1,2);
+    rect(7,7,106,64,15);rect(9,9,102,60,1);outline(8,8,104,62,10);
+    rect(18,15,84,29,2);outline(18,15,84,29,11);
+    draw_joker_badge(0,24,22,17,1);draw_joker_badge(6,79,22,17,1);
+    center_text(18,"ODD HAND",7);
+    center_text(38,"POKER ROGUELIKE",23);
+    if(titleFocus==0)rect(28,52,64,9,10);
+    else rect(28,62,64,8,10);
+    text(38,54,"NEW RUN",titleFocus==0?1:7);
+    text(39,64,"SETTINGS",titleFocus==1?1:7);
+    text(17,74,"A / START SELECT   UP DOWN",11);
 }
-static void draw_dialog(void){
-    fill(1);
-    rect(4,5,112,68,15);rect(6,7,108,64,5);
-    rect(10,12,100,25,1);
-    rect(17,17,5,14,8);rect(98,17,5,14,10);
-    text(27,12,stageNames[stage],7);
-    text(28,24,"AURA TESTING DIVISION",14);
-    rect(9,42,102,25,1);
-    text(12,45,dialogueSpeaker[stage],7);
-    if(dialogPage==0)text(12,53,storyIntro[stage],23);
-    else text(12,53,storyOutro[stage],23);
-    text(12,63,"A / B / START",14);
-    rect(5,76,110,2,dialogPage==0?8:10);
+static void draw_help(void){
+    background();center_text(8,"HOW TO PLAY",10);
+    text(7,20,"BUILD POKER HANDS TO SCORE",7);
+    text(7,28,"A SELECT CARD   LEFT RIGHT MOVE",23);
+    text(7,36,"B PLAY HAND   L DISCARD",23);
+    text(7,44,"R SORT HAND   START PAUSE",23);
+    text(7,54,"BEAT SMALL BIG AND BOSS BLINDS",10);
+    text(7,62,"BUY JOKERS IN THE SHOP",10);
+    text(7,73,"B BACK",11);
 }
 static void draw_pause(void){
-    fill(1);rect(12,10,96,60,15);rect(14,12,92,56,5);
-    text(36,19,"PAUSED",7);
-    text(20,32,"START RESUME",23);
-    text(20,42,"A RESTART CHAMBER",14);
-    text(20,52,assistMode?"B ASSIST: ON":"B ASSIST: OFF",assistMode?12:7);
-    text(20,62,"D-PAD MOVE  L/R STRAFE",7);
+    background();rect(13,11,94,58,15);rect(15,13,90,54,1);
+    center_text(18,"PAUSED",10);
+    text(25,30,pauseFocus==0?"> RESUME":"  RESUME",pauseFocus==0?11:7);
+    text(25,39,pauseFocus==1?"> SETTINGS":"  SETTINGS",pauseFocus==1?11:7);
+    text(25,48,pauseFocus==2?"> RESTART RUN":"  RESTART RUN",pauseFocus==2?11:7);
+    text(25,57,pauseFocus==3?"> TITLE":"  TITLE",pauseFocus==3?11:7);
+    text(25,75,"A SELECT   B RESUME",23);
 }
-static void draw_win(void){
-    fill(1);rect(8,12,104,56,15);rect(10,14,100,52,5);
-    text(29,22,"TESTS COMPLETE",7);text(20,33,"AURA-9 CONTROL LOST",10);
-    text(18,43,"THE SURFACE IS OPEN",23);text(16,55,"ECHO: I AM FREE.",14);text(20,73,"START - REPLAY",7);
+static void draw_settings(void){
+    background();center_text(9,"SETTINGS",10);
+    text(15,22,settingsFocus==0?"> ANIMATIONS":"  ANIMATIONS",settingsFocus==0?11:7);
+    text(15,32,settingsFocus==1?"> SOUND":"  SOUND",settingsFocus==1?11:7);
+    text(15,42,settingsFocus==2?"> HIGH CONTRAST":"  HIGH CONTRAST",settingsFocus==2?11:7);
+    text(15,52,settingsFocus==3?"> AUTO SORT":"  AUTO SORT",settingsFocus==3?11:7);
+    text(80,22,animationsOn?"ON":"OFF",animationsOn?12:9);
+    text(80,32,soundOn?"ON":"OFF",soundOn?12:9);
+    text(80,42,highContrast?"ON":"OFF",highContrast?12:9);
+    text(80,52,sortOn?"ON":"OFF",sortOn?12:9);
+    text(15,72,"A TOGGLE   B BACK",23);
 }
+static void draw_end(int won){
+    background();rect(8,12,104,55,15);rect(10,14,100,51,1);
+    center_text(23,won?"RUN COMPLETE":"RUN OVER",10);
+    center_text(35,won?"ALL BLINDS DEFEATED":"THE HOUSE WINS",23);
+    text(18,48,"BEST SCORE",7);number_text(65,48,runBestScore,11);
+    center_text(61,"A NEW RUN   B TITLE",10);
+}
+
+static void score_finished(void){
+    if(roundScore>=targetScore){finish_blind();return;}
+    if(handsLeft==0){state=ST_LOSE;return;}
+    state=ST_HAND;dealTicks=0;
+}
+static void tick_score(void){
+    u32 gap;if(scoreShown<lastScore){
+        gap=lastScore-scoreShown;
+        if(!animationsOn)scoreShown=lastScore;
+        else{u32 step=gap/5UL;if(step<1)step=1;if(step>gap)step=gap;scoreShown+=step;}
+    }
+    scoreTimer++;if(animationsOn&&scoreTimer<48)return;
+    if(scoreShown>=lastScore||scoreTimer>=70)score_finished();
+}
+static void buy_joker(void){
+    int id=shopOffers[shopFocus],price=JOKER_COST[id];
+    if(joker_owned(id)){statusLine[0]=0;tone(160,3);return;}
+    if(money<(u32)price){tone(130,4);return;}
+    if(jokerCount>=JOKER_MAX){tone(130,4);return;}
+    money-=(u32)price;jokerIds[jokerCount++]=(u8)id;shopOffers[shopFocus]=-1;tone(900,6);
+}
+static void reroll_shop(void){
+    int i,id;if(money<2){tone(130,3);return;}money-=2;
+    for(i=0;i<3;i++){int a=0;do{id=rand_range(12);a++;}while(a<20&&(joker_owned(id)||(i>0&&shopOffers[0]==id)||(i>1&&shopOffers[1]==id)));shopOffers[i]=id;}
+    shopFocus=0;tone(560,3);
+}
+static void change_menu_focus(u8*focus,int max,int dir){int v=(int)*focus+dir;if(v<0)v=max-1;if(v>=max)v=0;*focus=(u8)v;}
+static void update_settings(u16 j){
+    if(j&(KB|KSTART)){state=ST_PAUSE;tone(500,3);return;}
+    if(j&KUP)change_menu_focus(&settingsFocus,4,-1);
+    if(j&KDOWN)change_menu_focus(&settingsFocus,4,1);
+    if(j&KA){
+        if(settingsFocus==0)animationsOn^=1;
+        if(settingsFocus==1)soundOn^=1;
+        if(settingsFocus==2){highContrast^=1;palette_init();}
+        if(settingsFocus==3){sortOn^=1;if(sortOn)sort_hand();}
+        tone(620,3);
+    }
+}
+static void update_pause(u16 j){
+    if(j&KB){state=ST_HAND;return;}
+    if(j&KUP)change_menu_focus(&pauseFocus,4,-1);
+    if(j&KDOWN)change_menu_focus(&pauseFocus,4,1);
+    if(j&(KA|KSTART)){
+        if(pauseFocus==0)state=ST_HAND;
+        else if(pauseFocus==1){settingsFocus=0;state=ST_SETTINGS;}
+        else if(pauseFocus==2)start_run();
+        else state=ST_TITLE;
+        tone(650,3);
+    }
+}
+static void update_title(u16 j){
+    if(j&KUP)change_menu_focus(&titleFocus,2,-1);
+    if(j&KDOWN)change_menu_focus(&titleFocus,2,1);
+    if(j&(KA|KSTART)){
+        if(titleFocus==0)start_run();
+        else{settingsFocus=0;state=ST_SETTINGS;}
+        tone(720,4);
+    }
+}
+static void update_hand(u16 k,u16 j){
+    int i;for(i=0;i<handCount;i++)if(hand[i].age<20)hand[i].age++;
+    if(j&KSTART){pauseFocus=0;state=ST_PAUSE;return;}
+    if(j&KLEFT)move_focus(-1);
+    if(j&KRIGHT)move_focus(1);
+    if(j&KA)toggle_card();
+    if(j&KSEL)clear_selection();
+    if(j&KR)toggle_sort();
+    if(j&KL)discard_hand();
+    if(j&KB)play_hand();
+    (void)k;
+}
+static void update_shop(u16 j){
+    if(j&KLEFT)change_menu_focus((u8*)&shopFocus,3,-1);
+    if(j&KRIGHT)change_menu_focus((u8*)&shopFocus,3,1);
+    if(j&KA)buy_joker();
+    if(j&KL)reroll_shop();
+    if(j&(KB|KSTART))advance_blind();
+}
+static void update_end(u16 j){
+    if(j&KA)start_run();
+    if(j&KB){state=ST_TITLE;titleFocus=0;}
+}
+
 static void present(void){
-    static u8 page=0;volatile u8*dst;int x,y;page^=1;dst=VRAM+(page?0xA000:0);
+    static u8 page=0;volatile u8*dst;int x,y;
+    page^=1;dst=VRAM+(page?0xA000:0);
     for(y=0;y<160;y++){
         volatile u8*row=dst+y*240;
         const u8*src=pixels+((y*H)/160)*W;
@@ -672,31 +620,21 @@ static void present(void){
     while(REG_VCOUNT>=160){}while(REG_VCOUNT<160){}
     REG_DISPCNT=(u16)(0x0404|(page?0x0010:0));
 }
+
 int main(void){
     u16 k,j;sound_init();palette_init();REG_DISPCNT=0x0404;
-    stage=0;doorOpen=0;build_world();gameState=ST_TITLE;
+    state=ST_TITLE;titleFocus=0;
     for(;;){
-        k=keys_now();j=key_pressed(k);tickCount++;
-        if(gameState==ST_TITLE){if(j&(KSTART|KA|KB|KSEL)||++titleTimer>=180)begin_stage(0);draw_title();}
-        else if(gameState==ST_DIALOG){
-            if(dialogTimer<240)dialogTimer++;
-            if((j&(KSEL|KSTART|KA|KB))||dialogTimer>=240){
-                if(dialogPage==0){gameState=ST_GAME;statusLine="FIND THE CUBE";tone(780,4);}
-                else if(stage>=11){gameState=ST_WIN;tone(1200,12);}
-                else begin_stage(stage+1);
-            }
-            draw_dialog();
-        }else if(gameState==ST_GAME){
-            update_game(k,j);
-            if((tickCount&1u)==0)draw_game();
-        }
-        else if(gameState==ST_PAUSE){
-            if(j&KSTART)gameState=ST_GAME;
-            if(j&KA){build_world();gameState=ST_GAME;statusLine="CHAMBER RESTARTED";}
-            if(j&KB){assistMode^=1;statusLine=assistMode?"STORY ASSIST ON":"STORY ASSIST OFF";}
-            draw_pause();
-        }
-        else{if(j&KSTART)begin_stage(0);draw_win();}
+        k=keys_now();j=pressed(k);ticks++;
+        if(state==ST_TITLE){update_title(j);draw_title();}
+        else if(state==ST_HELP){if(j&(KB|KSTART))state=ST_TITLE;draw_help();}
+        else if(state==ST_HAND){update_hand(k,j);draw_hand_screen();}
+        else if(state==ST_SCORE){tick_score();draw_score_screen();}
+        else if(state==ST_SHOP){update_shop(j);draw_shop();}
+        else if(state==ST_PAUSE){update_pause(j);draw_pause();}
+        else if(state==ST_SETTINGS){update_settings(j);draw_settings();}
+        else if(state==ST_WIN){if(j&(KA|KSTART))start_run();if(j&KB)state=ST_TITLE;draw_end(1);}
+        else{update_end(j);draw_end(0);}
         present();oldKeys=k;
     }
     return 0;
